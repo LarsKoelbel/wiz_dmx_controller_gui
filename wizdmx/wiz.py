@@ -1,0 +1,238 @@
+"""WiZ bulb protocol: JSON over UDP port 38899.
+
+Channel layout (6 channels, same as the old adapter):
+    1 Dimmer, 2 Red, 3 Green, 4 Blue, 5 White, 6 Color temperature
+"""
+import ipaddress
+import json
+import logging
+import select
+import socket
+import threading
+import time
+
+WIZ_PORT = 38899
+# Device types. Bulbs use 6 channels; sockets use 1 channel that switches
+# on at or above the socket's trigger value.
+KINDS = {
+    "bulb": {"footprint": 6, "channels": ["Dim", "R", "G", "B", "W", "CT"]},
+    "socket": {"footprint": 1, "channels": ["On"]},
+}
+SOCKET_ON = {"state": True}
+
+
+def kind_from_module(module: str) -> str:
+    m = (module or "").upper()
+    return "socket" if ("SOCKET" in m or "PLUG" in m) else "bulb"
+
+
+def footprint(kind: str) -> int:
+    return KINDS.get(kind, KINDS["bulb"])["footprint"]
+
+
+def as_socket(pilot: dict) -> dict:
+    """Sockets only know on/off."""
+    return dict(SOCKET_ON) if pilot.get("state") else dict({"state": False})
+
+OFF = {"state": False}
+HIGHLIGHT = {"state": True, "dimming": 100, "temp": 4000}
+
+
+def color_pilot(hex_color: str, level: float) -> dict:
+    """'#rrggbb' + level 0..100 % -> setPilot params. Grey/white uses the white LEDs."""
+    try:
+        r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    except (ValueError, TypeError, IndexError):
+        r = g = b = 255
+    if level <= 0 or r + g + b == 0:
+        return dict(OFF)
+    dim = max(10, min(100, int(round(level))))
+    if r == g == b:
+        return {"state": True, "dimming": dim, "temp": 4000}
+    return {"state": True, "dimming": dim, "r": r, "g": g, "b": b}
+
+log = logging.getLogger("wiz")
+
+
+def normalize_mac(mac: str) -> str:
+    return mac.lower().replace(":", "").replace("-", "").strip()
+
+
+def ct_to_kelvin(ct: int, ct_min: int, ct_max: int) -> int:
+    return int(round(ct_min + (ct_max - ct_min) * ct / 255))
+
+
+def dim_percent(level: float) -> int:
+    """0..255 -> WiZ dimming 10..100 (WiZ does not go below 10 %)."""
+    return int(round(10 + 90 * level / 255))
+
+
+def channels_to_pilot(ch, ct_min: int, ct_max: int) -> dict:
+    """Translate 6 DMX channel values into a WiZ setPilot params dict."""
+    d, r, g, b, w, ct = ch
+    if d == 0 or (r + g + b == 0 and w == 0):
+        return dict(OFF)
+    if r + g + b > 0:
+        return {"state": True, "dimming": dim_percent(d), "r": r, "g": g, "b": b}
+    # White mode: brightness = dimmer * white level, tint from CT channel
+    return {"state": True, "dimming": dim_percent(d * w / 255),
+            "temp": ct_to_kelvin(ct, ct_min, ct_max)}
+
+
+def ip_in_range(ip: str, start: str, end: str) -> bool:
+    try:
+        v = int(ipaddress.IPv4Address(ip))
+        return int(ipaddress.IPv4Address(start)) <= v <= int(ipaddress.IPv4Address(end))
+    except ValueError:
+        return False
+
+
+class Transport:
+    """One UDP socket used for all light commands; tracks replies per IP."""
+
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        self.sock.bind(("", 0))
+        self.sock.settimeout(0.5)
+        self.last_reply = {}     # ip -> monotonic time of the last answer
+        self.pending_since = {}  # ip -> time of the first send not answered yet
+        self.debug_until = {}    # ip -> log replies from this ip until this time
+        self._stop = False
+        threading.Thread(target=self._recv_loop, name="wiz-recv", daemon=True).start()
+
+    def _send(self, ip: str, obj: dict):
+        try:
+            self.sock.sendto(json.dumps(obj).encode(), (ip, WIZ_PORT))
+            self.pending_since.setdefault(ip, time.monotonic())
+        except OSError as e:
+            log.debug("send to %s failed: %s", ip, e)
+
+    def send_pilot(self, ip: str, params: dict):
+        self._send(ip, {"method": "setPilot", "params": params})
+
+    def ping(self, ip: str):
+        self._send(ip, {"method": "getPilot", "params": {}})
+
+    def send_debug(self, ip: str, obj: dict):
+        """Send an arbitrary command and log the replies for a few seconds."""
+        self.debug_until[ip] = time.monotonic() + 3
+        log.info("-> %s %s", ip, json.dumps(obj))
+        self._send(ip, obj)
+
+    def _recv_loop(self):
+        while not self._stop:
+            try:
+                data, addr = self.sock.recvfrom(2048)
+            except (socket.timeout, TimeoutError):
+                continue
+            except OSError:
+                # Windows reports ICMP port unreachable as ConnectionResetError
+                continue
+            ip = addr[0]
+            now = time.monotonic()
+            self.last_reply[ip] = now
+            self.pending_since.pop(ip, None)
+            if self.debug_until.get(ip, 0) > now:
+                log.info("<- %s %s", ip, data.decode(errors="replace"))
+
+
+def _parse_config_reply(data: bytes):
+    try:
+        msg = json.loads(data)
+        res = msg.get("result") or {}
+        mac = res.get("mac")
+        if not mac:
+            return None
+        return {"mac": normalize_mac(mac), "module": res.get("moduleName", ""),
+                "fw": res.get("fwVersion", "")}
+    except (ValueError, AttributeError):
+        return None
+
+
+_CONFIG_MSG = json.dumps({"method": "getSystemConfig", "params": {}}).encode()
+
+
+def query(ip: str, timeout: float = 1.5):
+    """Ask a single bulb for its config. Returns dict with mac/ip/module or None."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.bind(("", 0))
+        deadline = time.monotonic() + timeout
+        for _ in range(3):
+            s.sendto(_CONFIG_MSG, (ip, WIZ_PORT))
+            wait_until = min(deadline, time.monotonic() + timeout / 3)
+            while time.monotonic() < wait_until:
+                r, _, _ = select.select([s], [], [], max(0, wait_until - time.monotonic()))
+                if not r:
+                    break
+                try:
+                    data, addr = s.recvfrom(2048)
+                except OSError:
+                    continue
+                info = _parse_config_reply(data)
+                if info and addr[0] == ip:
+                    info["ip"] = ip
+                    return info
+        return None
+    finally:
+        s.close()
+
+
+def discover(broadcast: str, start: str, end: str, timeout: float,
+             scan: bool = False, progress=None):
+    """Find bulbs. Broadcast mode sends to the broadcast address; scan mode
+    sends a unicast query to every address in [start, end].
+    Only replies from addresses within [start, end] are returned.
+    Returns dict mac -> {mac, ip, module, fw}."""
+    found = {}
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    s.bind(("", 0))
+    s.setblocking(False)
+
+    def drain(wait: float):
+        end_t = time.monotonic() + wait
+        while True:
+            remaining = end_t - time.monotonic()
+            r, _, _ = select.select([s], [], [], max(0.0, remaining))
+            if not r:
+                if remaining <= 0:
+                    return
+                continue
+            try:
+                data, addr = s.recvfrom(2048)
+            except OSError:
+                continue
+            info = _parse_config_reply(data)
+            if info and ip_in_range(addr[0], start, end):
+                info["ip"] = addr[0]
+                found[info["mac"]] = info
+
+    try:
+        if scan:
+            a = int(ipaddress.IPv4Address(start))
+            b = int(ipaddress.IPv4Address(end))
+            total = max(1, b - a + 1)
+            for i, v in enumerate(range(a, b + 1)):
+                try:
+                    s.sendto(_CONFIG_MSG, (str(ipaddress.IPv4Address(v)), WIZ_PORT))
+                except OSError:
+                    pass
+                if i % 128 == 127:
+                    drain(0.01)
+                    if progress:
+                        progress(i / total, len(found))
+            drain(timeout)
+        else:
+            for i in range(3):
+                try:
+                    s.sendto(_CONFIG_MSG, (broadcast, WIZ_PORT))
+                except OSError as e:
+                    raise RuntimeError(f"Broadcast to {broadcast} failed: {e}")
+                drain(timeout / 3)
+                if progress:
+                    progress((i + 1) / 3, len(found))
+    finally:
+        s.close()
+    return found

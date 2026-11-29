@@ -1,0 +1,122 @@
+# WiZ DMX controller
+
+Receives Art-Net from a lighting console and drives WiZ smart bulbs over UDP
+(port 38899). It uses only the Python 3 standard library, so there is nothing to install.
+
+## Start
+
+```
+start.bat                 (or)   python app.py [show.json] [--port 8080] [--no-browser]
+```
+
+The web UI opens at http://localhost:8080. It listens on all interfaces, so a tablet on
+the same network can use it too (`--host 127.0.0.1` restricts it to this PC). The last
+saved or loaded show is loaded again on startup. Shows are saved by name in `shows/`.
+
+## On a phone
+
+Open `http://<pc-ip>:8080` on a phone on the same network. On a narrow screen in portrait
+the page switches to phone mode:
+- The grid fills the screen, and a tab bar at the bottom has **Grid · Lights · Edit · Arrange**.
+- File, patch, mode and tool buttons are in the **☰** menu.
+- **Tap** a light to select it, and tap it again to edit it. With **Multi** on, taps add to the selection.
+- **Long-press** a light, then drag it to move it. A quick drag pans, and pinching zooms.
+- In the Lights tab, tap a new light and choose **Place on grid**.
+
+Walking around the room with Arrange on is the easiest way to find lights: each tapped
+light is highlighted.
+
+## Channel layout (6 channels per light)
+
+| Ch | Function | Notes |
+|----|----------|-------|
+| 1 | Dimmer | 0 = off; 1–255 maps to WiZ dimming 10–100 % |
+| 2–4 | Red, Green, Blue | if any of R/G/B > 0 the light shows that color |
+| 5 | White | used when R/G/B are all 0; brightness = Dimmer × White |
+| 6 | CT | 0–255 maps to *CT min*–*CT max* (default 2200–6500 K, set under Settings) |
+
+Addresses are written `universe.address`, and the universe number is the Art-Net
+universe: `2.005` means Art-Net universe 2, channel 5, and the first address is `0.001`.
+You can also type an absolute address (e.g. `1029` = `2.005`).
+
+## Sockets
+
+WiZ sockets (smart plugs) use **1 channel**: the socket is on when the channel is at or
+above its **trigger value** (set per socket, default 128), and off below it. The type is
+detected from the WiZ model name, and you can change it under *Type* in the light's
+panel. Otherwise a socket works like a bulb (grid, groups, patch, availability check),
+and it has its own icon.
+- **Manual override**: a single ON/OFF switch.
+- **Arrange mode**: on when selected, blinks on hover, otherwise off. The low-light color
+  does not apply to sockets.
+
+## What controls a light (highest priority first)
+
+1. **Arrange mode**: selected lights show the highlight color (default white). A light that
+   is not selected flashes in the hover color (default blue) while the mouse is over it.
+   All other lights show the low-light color (default off). Set the colors and levels under
+   Settings → Arrange mode.
+2. **Manual (MAN)**: the light's own dimmer, color, white and CT values. Use this for
+   static installations without a console.
+3. **DMX**: values from Art-Net. The last values received are held.
+4. Otherwise the light is not touched.
+
+**Reset** switches off all manual overrides and arrange mode, so only Art-Net is used.
+A light that nothing controls any more is switched off once.
+
+## Grid
+
+The **?** button next to the zoom controls lists all mouse and keyboard shortcuts.
+The grid has no edges. Drag the background to pan, use the mouse wheel to zoom (pinch on
+touch screens), and press **F** to fit all lights in view.
+
+Selecting:
+- **Right-click + drag** (anywhere) or **Shift+drag** (on the background): rectangle select.
+- **Shift+click** on a light: selects every light in the rectangle between the first selected light and this one.
+- **Ctrl** with a click or a rectangle: adds to the selection.
+
+Dragging several selected lights moves
+them together and keeps their layout.
+
+## Groups
+
+Groups (for example, the lights on one string) are only for display and do not change
+the output. Select lights and press **G** (or click *Create group*). A light belongs to one
+group at a time. On the grid, each group gets a coloured outline that follows its cells.
+Click the group's label (or its entry in the sidebar) to select the whole group, or drag
+the label to move the group. The outline is a rectangle that grows to include every
+light in the group, even one dragged out of line.
+
+## Blind
+
+**Blind** (next to the zoom buttons, or the **B** key) stops showing live light colors in
+the browser, which helps when the page is slow. The lights themselves keep working
+normally.
+
+## Patch
+
+Select lights, then click **Patch…** (or press **P**). The lights are numbered by grid
+position, x first and then y (or rows first), with the direction you choose. If the
+selection already has addresses, the lowest one is suggested as the start; otherwise the
+lowest free address. A light is never split across two universes, and overlaps with
+other lights are flagged.
+
+**Unpatch** (next to Patch, or in the selection panel) removes the DMX address from all
+selected lights, after a confirmation.
+
+**Flip** (⇆ / ⇅ next to Unpatch, or in the selection panel) is for a strip that was hung
+the wrong way around. ⇆ reverses the address order in each row of the selection, and ⇅ in
+each column. Flipping again restores the original addresses. Only lights on the grid are
+flipped.
+
+## Availability and messages
+
+Lights that are being controlled answer every command, so they are not pinged. Lights
+that were silent for the whole check interval (default 60 s) are pinged one after
+another. A light with no answer for 3 s turns red. If it drops out after being online, a
+pop-up appears in the corner.
+**Console** (or the ` key) shows the message history. It also has a field that sends a
+raw JSON command to the selected light and shows the answer.
+
+Lights are identified by MAC address. When **Find lights** sees a known MAC at a new IP,
+the light's IP is updated automatically.
