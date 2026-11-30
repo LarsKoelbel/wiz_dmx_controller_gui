@@ -1193,6 +1193,7 @@ $('#rawSend').addEventListener('click', sendRaw);
 $('#rawCmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendRaw(); });
 
 // ================================================================== top bar
+$('#btnDiag').addEventListener('click', () => window.open('/diag.html', '_blank'));
 $('#btnTest').addEventListener('click', () => {
   if (!S.test.enabled && !confirm('Start the test pattern? It overrides DMX: every light is switched on and off in turn, all others are off.')) return;
   run(api('test', { enabled: !S.test.enabled }));

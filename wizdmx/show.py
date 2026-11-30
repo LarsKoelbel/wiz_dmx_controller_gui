@@ -22,7 +22,8 @@ DEFAULT_SETTINGS = {
     "output": {
         "ct_min": 2200,             # Kelvin at CT channel = 0
         "ct_max": 6500,             # Kelvin at CT channel = 255
-        "refresh_interval": 0.5,    # resend unchanged state every n seconds
+        "refresh_interval": 0.5,    # resend an unconfirmed command after n seconds
+        "keepalive": 10,            # resend a confirmed state every n seconds
         "min_interval": 0.03,       # minimum time between two commands per light
     },
     "arrange": {

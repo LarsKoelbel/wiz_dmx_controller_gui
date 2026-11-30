@@ -142,5 +142,20 @@ time. If replies become much slower than normal (median of the last 5 s above
 max. 2 min) and then tries again. A warning bar stays at the top of the page while
 the high load lasts. Speed and pause are under Settings → Discovery.
 
+**Traffic to the lights**: every WiZ light answers every command, so the app knows what
+arrived. A changed state is sent right away. A confirmed state is only repeated every
+10 s (keep-alive). An unconfirmed command is retried every 0.5 s, and a light that does
+not answer at all only every 3 s, so a struggling Wi-Fi is not loaded even more. Both
+intervals are under Settings → Output.
+
+**Pop-ups for connection problems** appear only when a light has been gone for 10 s, and
+lights that drop out together are reported in one message. Tiles turn red immediately.
+
+**Diagnostics** (Tools → Diagnostics, or `/diag.html`): traffic per second by type,
+reply rate and reply times per light, network load, output engine timing, CPU load of
+the machine running the app and, on Linux, its Wi-Fi (access point mode and number of
+connected clients). *Copy JSON* copies everything, e.g. to send it to someone. The same
+data is available as JSON at `/api/diag`.
+
 Lights are identified by MAC address. When **Find lights** sees a known MAC at a new IP,
 the light's IP is updated automatically.

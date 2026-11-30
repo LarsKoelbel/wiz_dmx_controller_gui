@@ -34,6 +34,7 @@
     <div class="seg" data-label="Tools">
       <button id="btnConsole" title="Messages and debug console (`)">Console <span id="conBadge" class="badge"></span></button>
       <button id="btnSettings">Settings</button>
+      <button id="btnDiag" title="Connection diagnostics (opens a new tab)">Diagnostics</button>
     </div>
   </div>
   <button id="btnMenu" class="icon mobile-only" title="Menu">☰ <span id="menuBadge" class="badge"></span></button>
@@ -178,7 +179,8 @@
       <legend>Output</legend>
       <label>CT channel 0 = (K) <input name="output.ct_min" type="number"></label>
       <label>CT channel 255 = (K) <input name="output.ct_max" type="number"></label>
-      <label>Refresh interval (s) <input name="output.refresh_interval" type="number" step="0.05"></label>
+      <label>Retry unconfirmed command after (s) <input name="output.refresh_interval" type="number" step="0.05"></label>
+      <label>Resend confirmed state every (s) <input name="output.keepalive" type="number" step="1"></label>
       <label>Min. interval per light (s) <input name="output.min_interval" type="number" step="0.01"></label>
     </fieldset>
     <div class="dlg-btns">

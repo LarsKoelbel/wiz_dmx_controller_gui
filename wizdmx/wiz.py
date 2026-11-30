@@ -3,6 +3,7 @@
 Channel layout (6 channels, same as the old adapter):
     1 Dimmer, 2 Red, 3 Green, 4 Blue, 5 White, 6 Color temperature
 """
+import collections
 import ipaddress
 import json
 import logging
@@ -99,21 +100,70 @@ class Transport:
         self.pending_since = {}  # ip -> time of the first send not answered yet
         self.debug_until = {}    # ip -> log replies from this ip until this time
         self.on_rtt = None       # callback(seconds): reply time of every answered command
+        # statistics for /api/diag (deques are appended from several threads; single
+        # append/popleft calls are thread-safe)
+        self.events = collections.deque()                      # (t, reason) of every send
+        self.replies = collections.deque()                     # t of every reply
+        self.ip_sent = collections.defaultdict(collections.deque)    # ip -> send times
+        self.ip_rtt = collections.defaultdict(collections.deque)     # ip -> (t, rtt)
+        self.send_errors = collections.Counter()               # error text -> count
         self._stop = False
         threading.Thread(target=self._recv_loop, name="wiz-recv", daemon=True).start()
 
-    def _send(self, ip: str, obj: dict):
+    def _send(self, ip: str, obj: dict, reason: str = "other"):
+        now = time.monotonic()
         try:
             self.sock.sendto(json.dumps(obj).encode(), (ip, WIZ_PORT))
-            self.pending_since.setdefault(ip, time.monotonic())
+            self.pending_since.setdefault(ip, now)
         except OSError as e:
+            self.send_errors[f"{type(e).__name__}: {e.strerror or e}"] += 1
             log.debug("send to %s failed: %s", ip, e)
+        self.events.append((now, reason))
+        self.ip_sent[ip].append(now)
 
-    def send_pilot(self, ip: str, params: dict):
-        self._send(ip, {"method": "setPilot", "params": params})
+    def send_pilot(self, ip: str, params: dict, reason: str = "change"):
+        self._send(ip, {"method": "setPilot", "params": params}, reason)
 
-    def ping(self, ip: str):
-        self._send(ip, {"method": "getPilot", "params": {}})
+    def ping(self, ip: str, reason: str = "ping"):
+        self._send(ip, {"method": "getPilot", "params": {}}, reason)
+
+    @staticmethod
+    def _prune(dq, older_than, key=lambda x: x):
+        while dq and key(dq[0]) < older_than:
+            dq.popleft()
+
+    def traffic(self, window=10.0):
+        """Packets per second over the last `window` seconds, by reason."""
+        now = time.monotonic()
+        self._prune(self.events, now - 60, key=lambda e: e[0])
+        self._prune(self.replies, now - 60)
+        recent = [r for t, r in self.events if t >= now - window]
+        by = collections.Counter(recent)
+        return {"sent_per_s": round(len(recent) / window, 1),
+                "replies_per_s": round(sum(1 for t in self.replies if t >= now - window) / window, 1),
+                "by_reason_per_s": {k: round(v / window, 2) for k, v in by.most_common()},
+                "send_errors": dict(self.send_errors)}
+
+    def ip_stats(self, ip, window=60.0):
+        now = time.monotonic()
+        sent, rtts = self.ip_sent.get(ip), self.ip_rtt.get(ip)
+        if sent is not None:
+            self._prune(sent, now - window)
+        if rtts is not None:
+            self._prune(rtts, now - window, key=lambda x: x[0])
+        vals = sorted(r for _, r in (rtts or []))
+        n_sent = len(sent or [])
+        pend = self.pending_since.get(ip)
+        rep = self.last_reply.get(ip)
+        return {
+            "sent_60s": n_sent,
+            "replies_60s": len(vals),
+            "reply_rate": round(min(1.0, len(vals) / n_sent), 2) if n_sent else None,
+            "rtt_median_ms": round(1000 * vals[len(vals) // 2]) if vals else None,
+            "rtt_max_ms": round(1000 * vals[-1]) if vals else None,
+            "last_reply_s": round(now - rep, 1) if rep else None,
+            "unanswered_s": round(now - pend, 1) if pend else 0,
+        }
 
     def send_debug(self, ip: str, obj: dict):
         """Send an arbitrary command and log the replies for a few seconds."""
@@ -133,9 +183,12 @@ class Transport:
             ip = addr[0]
             now = time.monotonic()
             self.last_reply[ip] = now
+            self.replies.append(now)
             sent = self.pending_since.pop(ip, None)
-            if sent is not None and self.on_rtt:
-                self.on_rtt(now - sent)
+            if sent is not None:
+                self.ip_rtt[ip].append((now, now - sent))
+                if self.on_rtt:
+                    self.on_rtt(now - sent)
             if self.debug_until.get(ip, 0) > now:
                 log.info("<- %s %s", ip, data.decode(errors="replace"))
 

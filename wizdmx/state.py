@@ -4,7 +4,11 @@ import ipaddress
 import json
 import logging
 import os
+import platform
 import re
+import shutil
+import subprocess
+import sys
 import threading
 import time
 
@@ -130,6 +134,7 @@ class AppState:
     def api(self, method, route, body):
         routes = {
             ("GET", "state"): self.get_state,
+            ("GET", "diag"): self.diag,
             ("POST", "discover"): self.start_discovery,
             ("POST", "health/check"): self.health_check,
             ("POST", "light/update_ip"): self.update_ips,
@@ -199,6 +204,79 @@ class AppState:
                 "messages": self.messages.since(since) if self.messages else [],
                 "network": self.netmon.snapshot() if self.netmon else None,
             }
+
+    # ------------------------------------------------------------ diagnostics
+    _cpu_mark = None
+
+    def diag(self, _body=None):
+        """Everything needed to understand connection problems, in one JSON document."""
+        now, cpu = time.monotonic(), time.process_time()
+        system = {"platform": platform.platform(), "python": sys.version.split()[0],
+                  "cpus": os.cpu_count(), "threads": threading.active_count()}
+        if self._cpu_mark:
+            dt = now - self._cpu_mark[0]
+            if dt > 0.2:
+                system["app_cpu_percent"] = round(100 * (cpu - self._cpu_mark[1]) / dt, 1)
+        AppState._cpu_mark = (now, cpu)
+        try:
+            system["loadavg_1_5_15"] = [round(x, 2) for x in os.getloadavg()]
+        except (AttributeError, OSError):
+            pass
+        with self.lock:
+            lights = [(l["mac"], l["name"], l["ip"], l.get("kind", "bulb")) for l in self.lights.values()]
+            settings = {k: copy.deepcopy(self.settings[k]) for k in ("output", "health")}
+            modes = {"arrange": self.arrange["enabled"], "test": self.test["enabled"],
+                     "discovery_running": self.discovery["running"]}
+        out = self.engine.output if self.engine else {}
+        rows = []
+        for mac, name, ip, kind in lights:
+            row = {"mac": mac, "name": name or mac[-6:], "ip": ip, "kind": kind,
+                   "status": self._status(mac) if ip else "no IP",
+                   "source": (out.get(mac) or {}).get("source"),
+                   "on": bool(((out.get(mac) or {}).get("pilot") or {}).get("state"))}
+            if ip and self.transport:
+                row.update(self.transport.ip_stats(ip))
+            rows.append(row)
+        rows.sort(key=lambda r: (r.get("reply_rate") is None, r.get("reply_rate") or 0))
+        return {
+            "system": system,
+            "wifi": self._wifi_info(),
+            "modes": modes,
+            "engine": self.engine.tick_stats() if self.engine else {},
+            "traffic_10s": self.transport.traffic() if self.transport else {},
+            "network": self.netmon.snapshot() if self.netmon else None,
+            "artnet": self.artnet.stats() if self.artnet else None,
+            "settings": settings,
+            "lights": rows,
+        }
+
+    @staticmethod
+    def _wifi_info():
+        """On Linux: Wi-Fi interfaces of this machine and, if it is an access point,
+        how many clients are connected (a Raspberry Pi's built-in Wi-Fi handles only a few)."""
+        if not sys.platform.startswith("linux") or not shutil.which("iw"):
+            return None
+        info = {}
+        try:
+            dev = subprocess.run(["iw", "dev"], capture_output=True, text=True, timeout=2).stdout
+            for m in re.finditer(r"Interface (\S+)(.*?)(?=\n\s*Interface |\Z)", dev, re.S):
+                name, block = m.group(1), m.group(2)
+                kind = re.search(r"type (\S+)", block)
+                entry = {"type": kind.group(1) if kind else "?"}
+                ch = re.search(r"channel (\d+)", block)
+                if ch:
+                    entry["channel"] = int(ch.group(1))
+                if entry["type"] == "AP":
+                    st = subprocess.run(["iw", "dev", name, "station", "dump"], capture_output=True,
+                                        text=True, timeout=2).stdout
+                    signals = [int(x) for x in re.findall(r"signal:\s*(-?\d+)", st)]
+                    entry["clients"] = st.count("Station ")
+                    if signals:
+                        entry["weakest_signal_dbm"] = min(signals)
+                info[name] = entry
+        except (OSError, subprocess.SubprocessError) as e:
+            info["error"] = str(e)
+        return info
 
     # ------------------------------------------------------------ discovery
     def start_discovery(self, body):
@@ -708,6 +786,8 @@ class AppState:
                 s["output"]["ct_max"] = _int(o["ct_max"], "CT max", 1000, 20000)
             if "refresh_interval" in o:
                 s["output"]["refresh_interval"] = _float(o["refresh_interval"], "Refresh interval", 0.05, 60)
+            if "keepalive" in o:
+                s["output"]["keepalive"] = _float(o["keepalive"], "Keep-alive interval", 1, 600)
             if "min_interval" in o:
                 s["output"]["min_interval"] = _float(o["min_interval"], "Min interval", 0, 5)
             ar = body.get("arrange") or {}

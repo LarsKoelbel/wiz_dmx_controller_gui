@@ -17,7 +17,8 @@ log = logging.getLogger("network")
 
 WINDOW = 5.0          # seconds of replies that are looked at
 MIN_SAMPLES = 4       # replies needed in the window before high load can be detected
-CLEAR_HOLD = 5.0      # replies must be back to normal this long before the warning clears
+CLEAR_HOLD = 10.0     # replies must be back to normal this long before the warning clears
+RENOTIFY_AFTER = 120.0  # a new pop-up only if the last warning ended longer ago than this
 STALE_CLEAR = 30.0    # no replies at all for this long -> stop warning (nothing to judge)
 DEFAULT_BASE = 0.02   # assumed normal reply time until enough replies were seen
 
@@ -34,6 +35,7 @@ class NetMonitor:
         self.stressed = False
         self.since = None
         self.scan_paused_until = 0.0          # set by the range scan while it waits
+        self._cleared_at = -1e9
 
     def threshold(self):
         b = self.baseline if self.baseline is not None else DEFAULT_BASE
@@ -51,9 +53,10 @@ class NetMonitor:
                     self._warm.append(rtt)
                     if len(self._warm) >= 10:
                         self.baseline = statistics.median(self._warm)
-                else:
-                    # slow average of normal replies; spikes are clipped so they cannot drag it up
-                    self.baseline = 0.98 * self.baseline + 0.02 * min(rtt, 2 * self.baseline)
+                elif rtt < 2 * self.baseline:
+                    # slow average of normal replies only: slow replies must not raise "normal",
+                    # otherwise a congested network would slowly become the new normal
+                    self.baseline = 0.99 * self.baseline + 0.01 * rtt
         self.evaluate()
 
     def evaluate(self):
@@ -81,13 +84,16 @@ class NetMonitor:
                     self._calm_since = now
                 elif now - self._calm_since >= CLEAR_HOLD:
                     self.stressed, self.since = False, None
+                    self._cleared_at = now
                     change = "off"
             recent, base = self.recent, self.baseline
+            repeat = now - self._cleared_at < RENOTIFY_AFTER
+        # the warning bar shows the state all the time; pop-ups only when it is news
         if change == "on":
             log.warning("High network load: lights answer in %d ms (normal %d ms)",
-                        1000 * recent, 1000 * (base or DEFAULT_BASE), extra=NOTIFY)
+                        1000 * recent, 1000 * (base or DEFAULT_BASE), extra={"notify": not repeat})
         elif change == "off":
-            log.info("Network load is back to normal", extra=NOTIFY)
+            log.info("Network load is back to normal", extra={"notify": False})
         return self.stressed
 
     def snapshot(self):
