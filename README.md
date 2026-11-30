@@ -80,6 +80,12 @@ clearing values a light kept after power-up while there is no Art-Net yet. Nothi
 app changes: a light that DMX or a manual override controls gets its value again at the
 next keep-alive (within 10 s).
 
+**Manual values for several lights**: with several lights selected, the selection panel
+has the same manual controls as a single light (dimmer, color, white, CT; ON/OFF for
+sockets). They start with the values of the last selected light. Moving a control sets
+that value on all selected lights, which keep their other values. The checkbox switches
+the manual override on or off for all of them.
+
 **Check** (Selection → Check, or *Check connection* in the light / selection panel) pings
 the selected lights and lists which ones answered (with reply time, Wi-Fi signal strength
 and on/off state) and which ones did not. Lights that have not answered after 1.5 s get a

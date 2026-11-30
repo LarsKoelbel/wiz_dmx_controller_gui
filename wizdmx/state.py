@@ -142,6 +142,7 @@ class AppState:
             ("POST", "light/probe"): self.probe_light,
             ("POST", "light/add"): self.add_light,
             ("POST", "light/update"): self.update_light,
+            ("POST", "light/manual"): self.set_manual_many,
             ("POST", "light/place"): self.place_lights,
             ("POST", "light/patch"): self.patch_lights,
             ("POST", "light/unpatch"): self.unpatch_lights,
@@ -598,16 +599,35 @@ class AppState:
             if "pos" in body:
                 self._set_pos(light, body["pos"])
             if "manual" in body:
-                m = body["manual"] or {}
-                if "enabled" in m:
-                    light["manual"]["enabled"] = bool(m["enabled"])
-                if "on" in m:
-                    light["manual"]["on"] = bool(m["on"])
-                for k in ("dimmer", "r", "g", "b", "w", "ct"):
-                    if k in m:
-                        light["manual"][k] = _int(m[k], k, 0, 255)
+                light["manual"].update(self._manual_patch(body["manual"]))
             self._changed()
             return {"ok": True}
+
+    @staticmethod
+    def _manual_patch(m):
+        """Validated manual values; only the keys that are given."""
+        m = m or {}
+        out = {}
+        for k in ("enabled", "on"):
+            if k in m:
+                out[k] = bool(m[k])
+        for k in ("dimmer", "r", "g", "b", "w", "ct"):
+            if k in m:
+                out[k] = _int(m[k], k, 0, 255)
+        return out
+
+    def set_manual_many(self, body):
+        """Apply the same manual values to several lights: {"macs": [...], "manual": {...}}.
+        Only the given keys change, every light keeps its other values."""
+        with self.lock:
+            lights = [self._light(m) for m in body.get("macs") or []]
+            if not lights:
+                raise ApiError("Select lights first")
+            patch = self._manual_patch(body.get("manual"))
+            for l in lights:
+                l["manual"].update(patch)
+            self._changed()
+        return {"ok": True, "count": len(lights)}
 
     def remove_light(self, body):
         with self.lock:

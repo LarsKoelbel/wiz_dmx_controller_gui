@@ -772,7 +772,7 @@ function renderInspector() {
   const l = showLight(mac); const d = newLight(mac);
   const sig = JSON.stringify([selected, l && { ...l, status: l.status === 'offline' }, d && [d.ip, d.status],
     S.settings.output.ct_min, S.settings.output.ct_max, S.groups,
-    selectedShowLights().map((x) => [x.manual.enabled, x.status, !!x.pos])]);
+    selectedShowLights().map((x) => [x.manual.enabled, x.manual.on, x.status, !!x.pos, x.kind])]);
   if (sig === sigs.inspector) return;
   if (ins.contains(document.activeElement) && document.activeElement !== ins) return;
   sigs.inspector = sig;
@@ -878,6 +878,14 @@ function renderMulti(ins) {
     row.append(ci, ni);
     ins.append(row);
   }
+  const bulbs = lights.filter((l) => kindOf(l) !== 'socket');
+  const socks = lights.filter((l) => kindOf(l) === 'socket');
+  if (bulbs.length) {
+    ins.append(el('div', 'muted', `Manual values for ${bulbs.length} bulb(s)`),
+      manualEditor(bulbs, 'Manual override (ignore DMX)',
+        'Starts with the values of the last selected light. Moving a control sets that value on all selected bulbs; their other values stay as they are.'));
+  }
+  if (socks.length) ins.append(socketsManualBox(socks));
   const actions = el('div', 'actions');
   if (lights.length) {
     actions.append(button(`Patch ${lights.length} light(s)…`, 'primary', openPatch));
@@ -906,12 +914,7 @@ function renderMulti(ins) {
         actions.append(sel);
       }
     }
-    const anyManual = lights.some((l) => l.manual.enabled);
     actions.append(button(`Update IP of ${lights.length} light(s)`, '', () => updateIps(lights)));
-    actions.append(button(anyManual ? 'Manual override off for all' : 'Manual override on for all', '', () => {
-      Promise.all(lights.map((l) => api('light/update', { mac: l.mac, manual: { enabled: !anyManual } })))
-        .then(refresh, (e) => toast(e.message, 'error'));
-    }));
     if (lights.some((l) => l.pos)) {
       actions.append(button('Take off grid', '', () => run(api('light/place',
         { moves: lights.filter((l) => l.pos).map((l) => ({ mac: l.mac, pos: null })) }))));
@@ -936,18 +939,28 @@ function renderMulti(ins) {
 }
 
 function manualBox(l) {
-  const mac = l.mac; const m = { ...l.manual };
-  const box = el('div', 'box' + (m.enabled ? ' on' : ''));
+  return manualEditor([l], 'Manual override (ignore DMX)',
+    'If a color is set, the light shows the color. Otherwise it shows white at the White level and color temperature (CT).');
+}
+
+// Manual values for one or several bulbs. Every change is sent for all of them in one
+// request, and only the value that was changed: each light keeps its other values.
+function manualEditor(lights, title, hint) {
+  const macs = lights.map((l) => l.mac);
+  const m = { ...lights[lights.length - 1].manual };     // start from the last selected light
+  const nOn = lights.filter((l) => l.manual.enabled).length;
+  const box = el('div', 'box' + (nOn ? ' on' : ''));
   const sw = el('label', 'switchrow');
-  const cb = el('input'); cb.type = 'checkbox'; cb.checked = m.enabled;
-  cb.addEventListener('change', () => run(api('light/update', { mac, manual: { enabled: cb.checked } })));
-  sw.append(cb, 'Manual override (ignore DMX)');
+  const cb = el('input'); cb.type = 'checkbox';
+  cb.checked = nOn === lights.length; cb.indeterminate = nOn > 0 && nOn < lights.length;
+  cb.addEventListener('change', () => run(api('light/manual', { macs, manual: { enabled: cb.checked } })));
+  sw.append(cb, title + (cb.indeterminate ? ` (${nOn} of ${lights.length} on)` : ''));
   box.append(sw);
 
   let pending = {};
   const flush = throttle(() => {
     const p = pending; pending = {};
-    api('light/update', { mac, manual: p }).catch((e) => toast(e.message, 'error'));
+    api('light/manual', { macs, manual: p }).catch((e) => toast(e.message, 'error'));
   }, 60);
   const send = (patch) => { Object.assign(pending, patch); Object.assign(m, patch); flush(); };
 
@@ -974,7 +987,24 @@ function manualBox(l) {
   box.append(colorRow);
   box.append(slider('White', 'w', (x) => Math.round(x / 2.55) + ' %'));
   box.append(slider('CT', 'ct', (x) => Math.round(ctMin + (ctMax - ctMin) * x / 255) + 'K'));
-  box.append(el('div', 'hint', 'If a color is set, the light shows the color. Otherwise it shows white at the White level and color temperature (CT).'));
+  box.append(el('div', 'hint', hint));
+  return box;
+}
+
+// sockets in a multi-selection: one ON/OFF for all of them
+function socketsManualBox(socks) {
+  const macs = socks.map((l) => l.mac);
+  const nOn = socks.filter((l) => l.manual.enabled).length;
+  const box = el('div', 'box' + (nOn ? ' on' : ''));
+  const sw = el('label', 'switchrow');
+  const cb = el('input'); cb.type = 'checkbox';
+  cb.checked = nOn === socks.length; cb.indeterminate = nOn > 0 && nOn < socks.length;
+  cb.addEventListener('change', () => run(api('light/manual', { macs, manual: { enabled: cb.checked } })));
+  sw.append(cb, `Manual override for ${socks.length} socket(s)`);
+  const on = socks[socks.length - 1].manual.on !== false;
+  const b = button(on ? 'ON' : 'OFF', 'sockbtn' + (on ? ' on' : ''),
+    () => run(api('light/manual', { macs, manual: { on: !on } })));
+  box.append(sw, b);
   return box;
 }
 
