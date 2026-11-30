@@ -20,15 +20,17 @@
       <button id="btnSave" title="Ctrl+S">Save</button>
       <button id="btnSaveAs">Save as…</button>
     </div>
-    <div class="seg" data-label="Patch selection">
+    <div class="seg" data-label="Selection">
       <button id="btnPatch" title="Patch the selected lights (P)">Patch…</button>
       <button id="btnUnpatch" title="Remove the DMX address of the selected lights">Unpatch</button>
       <button id="btnFlipX" class="icon" title="Flip addresses horizontally: reverse the order in each row of the selection">⇆</button>
       <button id="btnFlipY" class="icon" title="Flip addresses vertically: reverse the order in each column of the selection">⇅</button>
+      <button id="btnTurnOff" title="Send one turn-off command to the selected lights (e.g. after power-up, before there is Art-Net)">Turn off</button>
     </div>
     <div class="seg" data-label="Mode">
       <button id="btnArrange" class="toggle" title="All lights off, selected lights highlighted (A)">Arrange</button>
       <button id="btnTest" class="toggle" title="Test pattern: every light on and off in turn, in rainbow colors (T)">Test</button>
+      <button id="btnBlackout" class="toggle" title="Blackout: all lights off, regardless of DMX and manual overrides">Blackout</button>
       <button id="btnReset" title="Clear all manual overrides and arrange mode: only Art-Net controls the lights">Reset</button>
     </div>
     <div class="seg" data-label="Tools">
@@ -41,6 +43,7 @@
 </header>
 
 <div id="netBanner" hidden></div>
+<div id="blackoutBanner" hidden>BLACKOUT: all lights are off, DMX and manual values are ignored</div>
 <div id="testBanner" hidden></div>
 <div id="arrangeBanner"><span class="desk-text">ARRANGE MODE: all lights are off. Selected lights are highlighted, and the light under the mouse flashes.</span><span class="mob-text">ARRANGE: tap a light to highlight it</span></div>
 
@@ -96,7 +99,7 @@
         <div>Shift+click: everything between the first selected light and this one</div>
         <div>Ctrl+click / Ctrl+drag: add to the selection</div>
         <b>Keys</b>
-        <div>A arrange · P patch · G group · F fit · B blind · ` console · Esc deselect · Ctrl+A all · Ctrl+S save</div>
+        <div>A arrange · T test · P patch · G group · F fit · B blind · ` console · Esc deselect · Ctrl+A select all lights · Ctrl+S save</div>
       </div>
       <div class="mob-text">
         <b>Touch</b>

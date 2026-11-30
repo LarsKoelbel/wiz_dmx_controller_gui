@@ -185,6 +185,9 @@ function render() {
   $('#tabArrange').classList.toggle('on', S.arrange.enabled);
   $('#btnTest').classList.toggle('test-on', S.test.enabled);
   renderTest();
+  $('#btnBlackout').classList.toggle('blackout-on', S.blackout);
+  $('#blackoutBanner').hidden = !S.blackout;
+  $('#btnTurnOff').disabled = !selectedShowLights().some((l) => l.ip);
   $('#tabNew').textContent = S.discovered.length || '';
   $('#tabSel').textContent = selected.length || '';
   $('#menuBadge').textContent = $('#conBadge').textContent;
@@ -688,7 +691,7 @@ function applySelectionClasses() {
   });
 }
 
-const SRC_LABEL = { dmx: 'DMX', manual: 'manual', arrange: 'off', highlight: 'highlight', identify: 'identify', test: 'test' };
+const SRC_LABEL = { dmx: 'DMX', manual: 'manual', arrange: 'off', highlight: 'highlight', identify: 'identify', test: 'test', blackout: 'blackout' };
 
 // test pattern banner + outline on the light that is on right now
 const PHASE_TXT = { on: 'switching on…', hold: 'on', off: 'switching off…' };
@@ -844,6 +847,7 @@ function renderInspector() {
   ins.append(live, kindOf(l) === 'socket' ? socketManualBox(l) : manualBox(l));
 
   const actions = el('div', 'actions');
+  actions.append(button('Send turn-off', '', () => turnOff([l])));
   actions.append(button('Update IP', '', () => updateIps([l])));
   if (l.pos) actions.append(button('Take off grid', '', () => run(api('light/update', { mac, pos: null }))));
   else actions.append(button('Place on grid', 'primary', () => placeOnGrid([mac])));
@@ -876,6 +880,7 @@ function renderMulti(ins) {
   if (lights.length) {
     actions.append(button(`Patch ${lights.length} light(s)…`, 'primary', openPatch));
     if (lights.some((l) => l.address != null)) actions.append(button('Unpatch', '', unpatch));
+    actions.append(button(`Send turn-off to ${lights.length} light(s)`, '', () => turnOff(lights)));
     const fx = flipPlan('x').length; const fy = flipPlan('y').length;
     if (fx || fy) {
       const pair = el('div', 'btnpair');
@@ -1194,6 +1199,18 @@ $('#rawCmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendRaw
 
 // ================================================================== top bar
 $('#btnDiag').addEventListener('click', () => window.open('/diag.html', '_blank'));
+function selectAll() { if (S) setSelection(S.lights.map((l) => l.mac)); }
+$('#btnBlackout').addEventListener('click', () => run(api('blackout', { enabled: !S.blackout })));
+function turnOff(lights) {
+  const ls = lights.filter((l) => l.ip);
+  if (!ls.length) { toast('Select lights first', 'warning'); return; }
+  api('light/off', { macs: ls.map((l) => l.mac) }).then((r) => {
+    toast(`Turn-off sent to ${r.sent} light(s), ${r.confirmed} confirmed` +
+      (r.missing.length ? ` - no answer: ${r.missing.slice(0, 5).join(', ')}${r.missing.length > 5 ? ' …' : ''}` : ''),
+    r.missing.length ? 'warning' : 'ok');
+  }).catch((e) => toast(e.message, 'error'));
+}
+$('#btnTurnOff').addEventListener('click', () => turnOff(selectedShowLights()));
 $('#btnTest').addEventListener('click', () => {
   if (!S.test.enabled && !confirm('Start the test pattern? It overrides DMX: every light is switched on and off in turn, all others are off.')) return;
   run(api('test', { enabled: !S.test.enabled }));
@@ -1238,7 +1255,7 @@ document.addEventListener('keydown', (e) => {
   if (typing || document.querySelector('dialog[open]') || !S) return;
   if (e.key === 'Escape') setSelection([]);
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-    e.preventDefault(); setSelection(S.lights.filter((l) => l.pos).map((l) => l.mac));
+    e.preventDefault(); selectAll();
   } else if (e.ctrlKey || e.metaKey || e.altKey) {
     /* leave other shortcuts to the browser */
   } else if (e.key === 'f' || e.key === 'F') fitView();

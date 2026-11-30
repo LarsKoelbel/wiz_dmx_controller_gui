@@ -70,7 +70,19 @@ each round it lists the lights that did not respond. Arrange mode and the test p
 cannot be on at the same time. The on-time and the reply timeout are under
 Settings → Test pattern.
 
-**Reset** switches off all manual overrides and arrange mode, so only Art-Net is used.
+**Blackout** (Mode → Blackout) switches every light off, regardless of DMX and manual
+overrides, until you switch it off again. Blackout, Arrange and Test pattern exclude each
+other.
+
+**Turn off** (Selection → Turn off, or in the light / selection panel) sends a single
+turn-off command to the selected lights and reports how many confirmed. It is meant for
+clearing values a light kept after power-up while there is no Art-Net yet. Nothing in the
+app changes: a light that DMX or a manual override controls gets its value again at the
+next keep-alive (within 10 s).
+
+**Ctrl+A** selects every light in the show (on the grid or not).
+
+**Reset** switches off all manual overrides, arrange mode, test pattern and blackout, so only Art-Net is used.
 A light that nothing controls any more is switched off once.
 
 ## Grid

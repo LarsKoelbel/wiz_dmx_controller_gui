@@ -75,6 +75,7 @@ class AppState:
         self.groups = []        # [{id, name, color, members: [mac]}] - visual only
         self.arrange = {"enabled": False, "selected": [], "hover": None}
         self.test = test_idle()       # test pattern status (driven by TestPattern)
+        self.blackout = False         # every light off, regardless of DMX (runtime only)
         self.testpattern = None
         self.path = None
         self.dirty = False
@@ -150,6 +151,8 @@ class AppState:
             ("POST", "group/delete"): self.delete_group,
             ("POST", "arrange"): self.set_arrange,
             ("POST", "test"): self.set_test,
+            ("POST", "blackout"): self.set_blackout,
+            ("POST", "light/off"): self.send_off,
             ("POST", "reset"): self.reset,
             ("POST", "settings"): self.update_settings,
             ("POST", "debug/send"): self.debug_send,
@@ -193,6 +196,7 @@ class AppState:
                 "groups": copy.deepcopy(self.groups),
                 "arrange": copy.deepcopy(self.arrange),
                 "test": copy.deepcopy(self.test),
+                "blackout": self.blackout,
                 "file": {"path": self.path,
                          "name": os.path.splitext(os.path.basename(self.path))[0] if self.path else None,
                          "dirty": self.dirty},
@@ -695,7 +699,10 @@ class AppState:
             if "enabled" in body:
                 on = bool(body["enabled"])
                 if on and self.testpattern:
-                    self.testpattern.stop()     # only one of arrange / test pattern at a time
+                    self.testpattern.stop()     # only one of arrange / test pattern / blackout
+                if on and self.blackout:
+                    self.blackout = False
+                    log.info("Blackout off")
                 if on != self.arrange["enabled"]:
                     log.info("Arrange mode %s", "on" if on else "off")
                 self.arrange["enabled"] = on
@@ -711,13 +718,56 @@ class AppState:
         if not self.testpattern:
             raise ApiError("Test pattern is not available")
         if body.get("enabled"):
+            with self.lock:
+                if self.blackout:
+                    self.blackout = False
+                    log.info("Blackout off")
             self.testpattern.start()
         else:
             self.testpattern.stop()
         return {"ok": True}
 
+    def set_blackout(self, body):
+        """Every light off, regardless of DMX and manual overrides (until switched off again)."""
+        on = bool(body.get("enabled"))
+        if on and self.testpattern:
+            self.testpattern.stop()
+        with self.lock:
+            if on:
+                self.arrange.update(enabled=False, hover=None)
+            changed = on != self.blackout
+            self.blackout = on
+        if changed and on:
+            log.warning("Blackout on - all lights are off", extra=NOTIFY)
+        elif changed:
+            log.info("Blackout off - lights follow DMX / manual again", extra=NOTIFY)
+        return {"ok": True}
+
+    def send_off(self, body):
+        """Send one turn-off command to each given light (e.g. to clear values a light kept
+        after power-up while there is no Art-Net yet). Nothing in the app changes: a light
+        that DMX or a manual override controls gets its value again at the next keep-alive.
+        Returns how many lights confirmed within 1.5 s."""
+        with self.lock:
+            targets = [(l["mac"], l["ip"], self._label(l)) for l in
+                       (self._light(m) for m in body.get("macs") or []) if l["ip"]]
+        if not targets:
+            raise ApiError("None of the selected lights has an IP address")
+        t = time.monotonic()
+        for _, ip, _ in targets:
+            self.transport.send_pilot(ip, wiz.OFF, "turn_off")
+        end = t + 1.5
+        while time.monotonic() < end:
+            if all(self.transport.last_reply.get(ip, 0) > t for _, ip, _ in targets):
+                break
+            time.sleep(0.05)
+        missing = [name for _, ip, name in targets if self.transport.last_reply.get(ip, 0) <= t]
+        log.info("Turn-off sent to %d light(s), %d confirmed%s", len(targets), len(targets) - len(missing),
+                 (" - no answer: " + ", ".join(missing)) if missing else "")
+        return {"ok": True, "sent": len(targets), "confirmed": len(targets) - len(missing), "missing": missing}
+
     def reset(self, _body=None):
-        """Remove everything that is not Art-Net: manual overrides, arrange mode, test pattern."""
+        """Remove everything that is not Art-Net: manual overrides, arrange mode, test pattern, blackout."""
         if self.testpattern:
             self.testpattern.stop(quiet=True)
         with self.lock:
@@ -727,9 +777,10 @@ class AppState:
                     l["manual"]["enabled"] = False
                     n += 1
             self.arrange.update(enabled=False, hover=None)
+            self.blackout = False
             if n:
                 self._changed()
-        log.info("Reset: %d manual override(s) cleared, arrange mode and test pattern off - only Art-Net is used now",
+        log.info("Reset: %d manual override(s) cleared, arrange mode, test pattern and blackout off - only Art-Net is used now",
                  n, extra=NOTIFY)
         return {"ok": True}
 

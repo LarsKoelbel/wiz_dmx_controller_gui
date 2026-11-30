@@ -39,6 +39,7 @@ class TestPattern:
             self._gen += 1
             gen = self._gen
             st.arrange.update(enabled=False, hover=None)
+            st.blackout = False
             st.test = idle_state()
             st.test["enabled"] = True
         log.info("Test pattern started")

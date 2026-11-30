@@ -53,6 +53,8 @@ button.toggle.on { background: var(--arrange); border-color: #e879f9; color: #ff
 .badge:empty { display: none; }
 .badge.warn { background: var(--warn); color: #111; }
 
+#blackoutBanner { background: #3b0a0d; color: #ffb4b6; padding: 5px 14px; font-size: 12px; font-weight: 700; letter-spacing: .4px; border-bottom: 1px solid #7a2326; }
+button.toggle.blackout-on { background: #b42318; border-color: #f04438; color: #fff; }
 #testBanner { background: #0f5132; color: #d1fae5; padding: 5px 14px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 #testBanner .tsw { width: 14px; height: 14px; border-radius: 3px; flex: none; }
 #testBanner .miss { color: #fecaca; font-weight: 400; }

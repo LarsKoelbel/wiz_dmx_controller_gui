@@ -1,7 +1,8 @@
 """Output engine: decides what every light should show and sends it.
 
 Priority per light:
-  0. Test pattern  -> one light after the other in rainbow colors, all others off
+  0. Blackout      -> every light off
+     Test pattern  -> one light after the other in rainbow colors, all others off
   1. Arrange mode  -> everything off, selected lights white, hovered light blinks
   2. Manual        -> the light's own dimmer / color / white / CT values
   3. DMX           -> 6 channels from the Art-Net universe at the light's address
@@ -33,8 +34,10 @@ class Engine:
     def stop(self):
         self._stop = True
 
-    def _desired(self, now, light, kind, arrange, ct_min, ct_max, mac, test=None):
+    def _desired(self, now, light, kind, arrange, ct_min, ct_max, mac, test=None, blackout=False):
         socket = kind == "socket"
+        if blackout:
+            return "blackout", None, dict(wiz.OFF)
         if test and test["enabled"]:
             if mac == test["current"] and test["phase"] in ("on", "hold"):
                 if socket:
@@ -100,13 +103,15 @@ class Engine:
                        "p_low": wiz.color_pilot(ac["lowlight_color"], ac["lowlight_level"])}
             test = {"enabled": st.test["enabled"], "current": st.test["current"],
                     "phase": st.test["phase"], "color": st.test["color"]}
+            blackout = st.blackout
             targets = [(mac, l["ip"], l, l.get("kind", "bulb")) for mac, l in st.lights.items()]
             if arrange["enabled"]:
                 targets += [(mac, d["ip"], None, wiz.kind_from_module(d.get("module")))
                             for mac, d in st.discovered.items() if mac not in st.lights]
             no_ip = {mac for mac, ip, _, _ in targets if not ip}
             for mac, ip, light, kind in targets:
-                source, ch, pilot = self._desired(now, light, kind, arrange, ct_min, ct_max, mac, test)
+                source, ch, pilot = self._desired(now, light, kind, arrange, ct_min, ct_max, mac, test,
+                                                  blackout)
                 output[mac] = {"source": source, "channels": ch, "pilot": pilot}
                 if pilot is not None and ip:
                     todo.append((mac, ip, pilot))
