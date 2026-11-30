@@ -138,7 +138,7 @@ twice a second and watches how fast they answer (replies to the scan itself are 
 used, because a bulb that is contacted for the first time in a while answers slowly
 even on a quiet network). Nothing is judged until the app has learned the normal reply
 time. If replies become much slower than normal (median of the last 5 s above
-5× normal and normal + 100 ms), the scan pauses (default 15 s, doubled on each repeat,
+5× normal and normal + 100 ms, for at least 6 s, so a short burst such as all lights waking up after a mode change does not count), the scan pauses (default 15 s, doubled on each repeat,
 max. 2 min) and then tries again. A warning bar stays at the top of the page while
 the high load lasts. Speed and pause are under Settings → Discovery.
 

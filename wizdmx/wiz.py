@@ -137,10 +137,12 @@ class Transport:
         now = time.monotonic()
         self._prune(self.events, now - 60, key=lambda e: e[0])
         self._prune(self.replies, now - 60)
-        recent = [r for t, r in self.events if t >= now - window]
+        # copy first: list(deque) is one step, while iterating a deque that another
+        # thread appends to raises "deque mutated during iteration"
+        recent = [r for t, r in list(self.events) if t >= now - window]
         by = collections.Counter(recent)
         return {"sent_per_s": round(len(recent) / window, 1),
-                "replies_per_s": round(sum(1 for t in self.replies if t >= now - window) / window, 1),
+                "replies_per_s": round(sum(1 for t in list(self.replies) if t >= now - window) / window, 1),
                 "by_reason_per_s": {k: round(v / window, 2) for k, v in by.most_common()},
                 "send_errors": dict(self.send_errors)}
 
@@ -151,7 +153,7 @@ class Transport:
             self._prune(sent, now - window)
         if rtts is not None:
             self._prune(rtts, now - window, key=lambda x: x[0])
-        vals = sorted(r for _, r in (rtts or []))
+        vals = sorted(r for _, r in list(rtts or []))
         n_sent = len(sent or [])
         pend = self.pending_since.get(ip)
         rep = self.last_reply.get(ip)

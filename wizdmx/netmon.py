@@ -17,6 +17,8 @@ log = logging.getLogger("network")
 
 WINDOW = 5.0          # seconds of replies that are looked at
 MIN_SAMPLES = 4       # replies needed in the window before high load can be detected
+SUSTAIN = 6.0         # replies must stay slow this long (longer than WINDOW): a single burst,
+                      # e.g. all lights waking up after a mode change, is not high load
 CLEAR_HOLD = 10.0     # replies must be back to normal this long before the warning clears
 RENOTIFY_AFTER = 120.0  # a new pop-up only if the last warning ended longer ago than this
 STALE_CLEAR = 30.0    # no replies at all for this long -> stop warning (nothing to judge)
@@ -36,6 +38,7 @@ class NetMonitor:
         self.since = None
         self.scan_paused_until = 0.0          # set by the range scan while it waits
         self._cleared_at = -1e9
+        self._slow_since = None
 
     def threshold(self):
         b = self.baseline if self.baseline is not None else DEFAULT_BASE
@@ -70,8 +73,14 @@ class NetMonitor:
             thr = self.threshold()
             if not self.stressed:
                 # only judge once we know what is normal for this network
-                if self.baseline is not None and len(vals) >= MIN_SAMPLES and self.recent > thr:
+                slow = self.baseline is not None and len(vals) >= MIN_SAMPLES and self.recent > thr
+                if not slow:
+                    self._slow_since = None
+                elif self._slow_since is None:
+                    self._slow_since = now
+                elif now - self._slow_since >= SUSTAIN:
                     self.stressed, self.since, self._calm_since = True, now, None
+                    self._slow_since = None
                     change = "on"
             else:
                 if vals:
