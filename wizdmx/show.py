@@ -33,6 +33,10 @@ DEFAULT_SETTINGS = {
         "lowlight_color": "#ff8000",    # all other lights
         "lowlight_level": 0,            # 0 = off
     },
+    "test": {
+        "hold": 2,                  # test pattern: seconds each light stays on
+        "timeout": 3,               # test pattern: max. seconds to wait for a light to confirm
+    },
     "health": {
         "interval": 60,             # check silent lights every n seconds (0 = off)
         "timeout": 3,               # no answer within n seconds = offline

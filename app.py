@@ -12,6 +12,7 @@ from wizdmx.engine import Engine
 from wizdmx.health import Health
 from wizdmx.messages import MessageLog
 from wizdmx.netmon import NetMonitor
+from wizdmx.testpattern import TestPattern
 from wizdmx.state import AppState, ApiError
 from wizdmx.web import make_server
 
@@ -49,6 +50,7 @@ def main():
     netmon = NetMonitor()
     transport.on_rtt = netmon.add
     state.netmon = health.netmon = netmon
+    state.testpattern = TestPattern(state, transport, engine)
     state.on_settings_changed = lambda s: artnet.configure(s["artnet"])
 
     to_load = args.show or state.last_show()

@@ -9,6 +9,7 @@ import threading
 import time
 
 from . import show, wiz
+from .testpattern import idle_state as test_idle
 from .messages import NOTIFY
 
 log = logging.getLogger("show")
@@ -69,6 +70,8 @@ class AppState:
         self.discovered = {}    # mac -> {mac, ip, module, fw}
         self.groups = []        # [{id, name, color, members: [mac]}] - visual only
         self.arrange = {"enabled": False, "selected": [], "hover": None}
+        self.test = test_idle()       # test pattern status (driven by TestPattern)
+        self.testpattern = None
         self.path = None
         self.dirty = False
         self.discovery = {"running": False, "mode": None, "progress": 0.0,
@@ -141,6 +144,7 @@ class AppState:
             ("POST", "group/update"): self.update_group,
             ("POST", "group/delete"): self.delete_group,
             ("POST", "arrange"): self.set_arrange,
+            ("POST", "test"): self.set_test,
             ("POST", "reset"): self.reset,
             ("POST", "settings"): self.update_settings,
             ("POST", "debug/send"): self.debug_send,
@@ -183,6 +187,7 @@ class AppState:
                 "discovered": discovered,
                 "groups": copy.deepcopy(self.groups),
                 "arrange": copy.deepcopy(self.arrange),
+                "test": copy.deepcopy(self.test),
                 "file": {"path": self.path,
                          "name": os.path.splitext(os.path.basename(self.path))[0] if self.path else None,
                          "dirty": self.dirty},
@@ -611,6 +616,8 @@ class AppState:
         with self.lock:
             if "enabled" in body:
                 on = bool(body["enabled"])
+                if on and self.testpattern:
+                    self.testpattern.stop()     # only one of arrange / test pattern at a time
                 if on != self.arrange["enabled"]:
                     log.info("Arrange mode %s", "on" if on else "off")
                 self.arrange["enabled"] = on
@@ -622,8 +629,19 @@ class AppState:
                 self.arrange["hover"] = wiz.normalize_mac(body["hover"]) if body["hover"] else None
             return {"ok": True}
 
+    def set_test(self, body):
+        if not self.testpattern:
+            raise ApiError("Test pattern is not available")
+        if body.get("enabled"):
+            self.testpattern.start()
+        else:
+            self.testpattern.stop()
+        return {"ok": True}
+
     def reset(self, _body=None):
-        """Remove everything that is not Art-Net: manual overrides and arrange mode."""
+        """Remove everything that is not Art-Net: manual overrides, arrange mode, test pattern."""
+        if self.testpattern:
+            self.testpattern.stop(quiet=True)
         with self.lock:
             n = 0
             for l in self.lights.values():
@@ -633,7 +651,7 @@ class AppState:
             self.arrange.update(enabled=False, hover=None)
             if n:
                 self._changed()
-        log.info("Reset: %d manual override(s) cleared, arrange mode off - only Art-Net is used now",
+        log.info("Reset: %d manual override(s) cleared, arrange mode and test pattern off - only Art-Net is used now",
                  n, extra=NOTIFY)
         return {"ok": True}
 
@@ -701,6 +719,11 @@ class AppState:
                     s["arrange"][f"{k}_color"] = c.lower()
                 if f"{k}_level" in ar:
                     s["arrange"][f"{k}_level"] = _int(ar[f"{k}_level"], f"{k} level", 0, 100)
+            tp = body.get("test") or {}
+            if "hold" in tp:
+                s["test"]["hold"] = _float(tp["hold"], "Test pattern on-time", 0.1, 120)
+            if "timeout" in tp:
+                s["test"]["timeout"] = _float(tp["timeout"], "Test pattern reply timeout", 0.5, 30)
             h = body.get("health") or {}
             if "interval" in h:
                 s["health"]["interval"] = _float(h["interval"], "Check interval", 0, 3600)
@@ -722,6 +745,8 @@ class AppState:
         return {"files": files}
 
     def new_show(self, _body=None):
+        if self.testpattern:
+            self.testpattern.stop(quiet=True)
         with self.lock:
             self.settings = show.default_settings()
             self.lights = {}
@@ -757,6 +782,8 @@ class AppState:
         return self.load_path(self._show_path(body.get("name")))
 
     def load_path(self, path):
+        if self.testpattern:
+            self.testpattern.stop(quiet=True)
         try:
             settings, lights, groups = show.load(path)
         except FileNotFoundError:

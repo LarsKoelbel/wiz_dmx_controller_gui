@@ -61,6 +61,15 @@ and it has its own icon.
 3. **DMX**: values from Art-Net. The last values received are held.
 4. Otherwise the light is not touched.
 
+**Test pattern** (Test button next to Arrange, or the **T** key) checks every light in
+turn, ignoring DMX. Order: x left to right, then y top to bottom; lights not on the grid
+come last. For each light: switch it on in its own rainbow color (sockets just switch on),
+wait until it confirms, keep it on (default 2 s), switch it off, wait until it confirms,
+then the next light. All other lights are off. It repeats until you stop it, and after
+each round it lists the lights that did not respond. Arrange mode and the test pattern
+cannot be on at the same time. The on-time and the reply timeout are under
+Settings → Test pattern.
+
 **Reset** switches off all manual overrides and arrange mode, so only Art-Net is used.
 A light that nothing controls any more is switched off once.
 

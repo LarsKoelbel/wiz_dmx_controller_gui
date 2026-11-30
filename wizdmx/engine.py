@@ -1,6 +1,7 @@
 """Output engine: decides what every light should show and sends it.
 
 Priority per light:
+  0. Test pattern  -> one light after the other in rainbow colors, all others off
   1. Arrange mode  -> everything off, selected lights white, hovered light blinks
   2. Manual        -> the light's own dimmer / color / white / CT values
   3. DMX           -> 6 channels from the Art-Net universe at the light's address
@@ -29,8 +30,15 @@ class Engine:
     def stop(self):
         self._stop = True
 
-    def _desired(self, now, light, kind, arrange, ct_min, ct_max, mac):
+    def _desired(self, now, light, kind, arrange, ct_min, ct_max, mac, test=None):
         socket = kind == "socket"
+        if test and test["enabled"]:
+            if mac == test["current"] and test["phase"] in ("on", "hold"):
+                if socket:
+                    return "test", None, dict(wiz.SOCKET_ON)
+                r, g, b = test["color"]
+                return "test", None, {"state": True, "dimming": 100, "r": r, "g": g, "b": b}
+            return "test", None, dict(wiz.OFF)
         if arrange["enabled"]:
             # sockets can only be fully on, so the low light never switches them on
             low = wiz.OFF if socket else arrange["p_low"]
@@ -81,13 +89,15 @@ class Engine:
                            "p_highlight": wiz.color_pilot(ac["highlight_color"], ac["highlight_level"]),
                            "p_identify": wiz.color_pilot(ac["identify_color"], ac["identify_level"]),
                            "p_low": wiz.color_pilot(ac["lowlight_color"], ac["lowlight_level"])}
+                test = {"enabled": st.test["enabled"], "current": st.test["current"],
+                        "phase": st.test["phase"], "color": st.test["color"]}
                 targets = [(mac, l["ip"], l, l.get("kind", "bulb")) for mac, l in st.lights.items()]
                 if arrange["enabled"]:
                     targets += [(mac, d["ip"], None, wiz.kind_from_module(d.get("module")))
                                 for mac, d in st.discovered.items() if mac not in st.lights]
                 no_ip = {mac for mac, ip, _, _ in targets if not ip}
                 for mac, ip, light, kind in targets:
-                    source, ch, pilot = self._desired(now, light, kind, arrange, ct_min, ct_max, mac)
+                    source, ch, pilot = self._desired(now, light, kind, arrange, ct_min, ct_max, mac, test)
                     output[mac] = {"source": source, "channels": ch, "pilot": pilot}
                     if pilot is not None and ip:
                         todo.append((mac, ip, pilot))

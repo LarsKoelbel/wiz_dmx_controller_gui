@@ -183,6 +183,8 @@ function render() {
   document.body.classList.toggle('arrange', S.arrange.enabled);
   $('#btnArrange').classList.toggle('on', S.arrange.enabled);
   $('#tabArrange').classList.toggle('on', S.arrange.enabled);
+  $('#btnTest').classList.toggle('test-on', S.test.enabled);
+  renderTest();
   $('#tabNew').textContent = S.discovered.length || '';
   $('#tabSel').textContent = selected.length || '';
   $('#menuBadge').textContent = $('#conBadge').textContent;
@@ -686,7 +688,25 @@ function applySelectionClasses() {
   });
 }
 
-const SRC_LABEL = { dmx: 'DMX', manual: 'manual', arrange: 'off', highlight: 'highlight', identify: 'identify' };
+const SRC_LABEL = { dmx: 'DMX', manual: 'manual', arrange: 'off', highlight: 'highlight', identify: 'identify', test: 'test' };
+
+// test pattern banner + outline on the light that is on right now
+const PHASE_TXT = { on: 'switching on…', hold: 'on', off: 'switching off…' };
+function renderTest() {
+  const t = S.test; const b = $('#testBanner');
+  b.hidden = !t.enabled;
+  document.querySelectorAll('.tile.testing').forEach((n) => { if (!t.enabled || n.dataset.mac !== t.current) n.classList.remove('testing'); });
+  if (!t.enabled) return;
+  const l = showLight(t.current);
+  const col = t.color ? `rgb(${t.color.join(',')})` : '#22c55e';
+  b.replaceChildren();
+  const sw = el('span', 'tsw'); sw.style.background = col;
+  b.append('TEST PATTERN', sw,
+    l ? `${t.index}/${t.total} · ${displayName(l)}${l.address != null ? ' (' + fmtAddr(l.universe, l.address) + ')' : ''} · ${PHASE_TXT[t.phase] || ''}` : 'starting…');
+  if (t.missed && t.missed.length) b.append(el('span', 'miss', ` · last round no reply: ${t.missed.join(', ')}`));
+  const tileEl = document.querySelector(`.tile[data-mac="${t.current}"]`);
+  if (tileEl) { tileEl.classList.add('testing'); tileEl.style.setProperty('--tcol', col); }
+}
 
 function updateLive() {
   const statusOf = {};
@@ -1173,6 +1193,10 @@ $('#rawSend').addEventListener('click', sendRaw);
 $('#rawCmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendRaw(); });
 
 // ================================================================== top bar
+$('#btnTest').addEventListener('click', () => {
+  if (!S.test.enabled && !confirm('Start the test pattern? It overrides DMX: every light is switched on and off in turn, all others are off.')) return;
+  run(api('test', { enabled: !S.test.enabled }));
+});
 $('#btnArrange').addEventListener('click', () => {
   run(api('arrange', { enabled: !S.arrange.enabled, selected }));
 });
@@ -1221,6 +1245,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'g' || e.key === 'G') createGroup();
   else if (e.key === 'b' || e.key === 'B') setBlind(!blind);
   else if (e.key === 'a' || e.key === 'A') $('#btnArrange').click();
+  else if (e.key === 't' || e.key === 'T') $('#btnTest').click();
   else if (e.key === '`' || e.key === '^') toggleConsole();
 });
 

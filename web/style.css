@@ -53,6 +53,11 @@ button.toggle.on { background: var(--arrange); border-color: #e879f9; color: #ff
 .badge:empty { display: none; }
 .badge.warn { background: var(--warn); color: #111; }
 
+#testBanner { background: #0f5132; color: #d1fae5; padding: 5px 14px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+#testBanner .tsw { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+#testBanner .miss { color: #fecaca; font-weight: 400; }
+button.toggle.test-on { background: #15803d; border-color: #22c55e; color: #fff; }
+.tile.testing { box-shadow: 0 0 0 3px var(--tcol, #22c55e), 0 0 18px var(--tcol, #22c55e); }
 #netBanner { background: #7a4a00; color: #ffe3b0; padding: 5px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid #a86a10; }
 #netBanner b { color: #fff; }
 #arrangeBanner { display: none; background: var(--arrange); color: #fff; padding: 4px 14px; font-size: 12px; font-weight: 600; }
