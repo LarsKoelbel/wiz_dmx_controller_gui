@@ -153,6 +153,7 @@ class AppState:
             ("POST", "test"): self.set_test,
             ("POST", "blackout"): self.set_blackout,
             ("POST", "light/off"): self.send_off,
+            ("POST", "light/check"): self.check_connection,
             ("POST", "reset"): self.reset,
             ("POST", "settings"): self.update_settings,
             ("POST", "debug/send"): self.debug_send,
@@ -742,6 +743,62 @@ class AppState:
         elif changed:
             log.info("Blackout off - lights follow DMX / manual again", extra=NOTIFY)
         return {"ok": True}
+
+    def check_connection(self, body):
+        """Ping the given lights (getPilot) and report who answered. Lights that have not
+        answered after 1.5 s get one more ping (a single UDP packet can get lost); the
+        result is ready after 3 s. Replies also update the online status as usual."""
+        with self.lock:
+            lights = [self._light(m) for m in body.get("macs") or []]
+            targets = [(l["mac"], l["ip"], self._label(l)) for l in lights if l["ip"]]
+            no_ip = [self._label(l) for l in lights if not l["ip"]]
+        if not lights:
+            raise ApiError("Select lights first")
+        results = {}                     # ip -> (rtt, data)
+        sent_at = {}
+        tr = self.transport
+
+        def make_cb(ip):
+            def cb(data, t):
+                if ip not in results:
+                    results[ip] = (t - sent_at[ip], data)
+            return cb
+
+        for _, ip, _ in targets:
+            tr.capture[ip] = make_cb(ip)
+        try:
+            for _, ip, _ in targets:
+                sent_at[ip] = time.monotonic()
+                tr.ping(ip, "check")
+            end = time.monotonic() + 3.0
+            retried = False
+            while time.monotonic() < end and len(results) < len(targets):
+                if not retried and time.monotonic() > end - 1.5:
+                    retried = True
+                    for _, ip, _ in targets:
+                        if ip not in results:
+                            tr.ping(ip, "check")     # rtt stays measured from the first ping
+                time.sleep(0.02)
+        finally:
+            for _, ip, _ in targets:
+                tr.capture.pop(ip, None)
+        ok, failed = [], []
+        for mac, ip, name in targets:
+            if ip in results:
+                rtt, data = results[ip]
+                res = {}
+                try:
+                    res = json.loads(data).get("result") or {}
+                except (ValueError, AttributeError):
+                    pass
+                ok.append({"mac": mac, "name": name, "ip": ip, "rtt_ms": round(rtt * 1000),
+                           "rssi": res.get("rssi"), "on": res.get("state")})
+            else:
+                failed.append({"mac": mac, "name": name, "ip": ip})
+        ok.sort(key=lambda r: r["rtt_ms"])
+        log.info("Connection check: %d of %d light(s) answered%s", len(ok), len(targets),
+                 (" - no answer: " + ", ".join(f["name"] for f in failed)) if failed else "")
+        return {"responded": ok, "failed": failed, "no_ip": no_ip}
 
     def send_off(self, body):
         """Send one turn-off command to each given light (e.g. to clear values a light kept

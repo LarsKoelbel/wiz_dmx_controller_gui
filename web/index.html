@@ -26,6 +26,7 @@
       <button id="btnFlipX" class="icon" title="Flip addresses horizontally: reverse the order in each row of the selection">⇆</button>
       <button id="btnFlipY" class="icon" title="Flip addresses vertically: reverse the order in each column of the selection">⇅</button>
       <button id="btnTurnOff" title="Send one turn-off command to the selected lights (e.g. after power-up, before there is Art-Net)">Turn off</button>
+      <button id="btnCheck2" title="Ping the selected lights and list which ones answer">Check</button>
     </div>
     <div class="seg" data-label="Mode">
       <button id="btnArrange" class="toggle" title="All lights off, selected lights highlighted (A)">Arrange</button>
@@ -213,6 +214,19 @@
     <div class="dlg-btns">
       <button value="cancel" formnovalidate>Cancel</button>
       <button value="ok" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgCheck">
+  <form method="dialog">
+    <h2>Connection check</h2>
+    <div id="checkSummary" class="muted"></div>
+    <div id="checkBody" class="patchprev"></div>
+    <div class="dlg-btns">
+      <button type="button" id="checkAgain">Check again</button>
+      <button type="button" id="checkSelectFailed" title="Select the lights that did not answer">Select failed</button>
+      <button value="ok" class="primary">Close</button>
     </div>
   </form>
 </dialog>

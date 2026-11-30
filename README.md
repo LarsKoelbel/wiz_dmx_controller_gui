@@ -80,6 +80,12 @@ clearing values a light kept after power-up while there is no Art-Net yet. Nothi
 app changes: a light that DMX or a manual override controls gets its value again at the
 next keep-alive (within 10 s).
 
+**Check** (Selection → Check, or *Check connection* in the light / selection panel) pings
+the selected lights and lists which ones answered (with reply time, Wi-Fi signal strength
+and on/off state) and which ones did not. Lights that have not answered after 1.5 s get a
+second ping; the result is ready after 3 s. *Select failed* selects the lights that did
+not answer, e.g. to run *Update IP* on them.
+
 **Ctrl+A** selects every light in the show (on the grid or not).
 
 **Reset** switches off all manual overrides, arrange mode, test pattern and blackout, so only Art-Net is used.

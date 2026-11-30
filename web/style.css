@@ -240,6 +240,10 @@ body.blind .tile .swatch, body.blind .tile .glow { display: none; }
 .patchprev th, .patchprev td { padding: 4px 8px; }
 .patchprev td.mono { font-family: ui-monospace, Consolas, monospace; }
 .patchprev tr.bad td { color: var(--bad); }
+.patchprev tr.sect td { background: var(--panel2); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; font-weight: 600; }
+.patchprev td.good { color: var(--ok); }
+.patchprev td.warn { color: var(--warn); }
+#checkSummary { margin-bottom: 6px; }
 #patchNote.bad { color: var(--bad); }
 
 /* ================================================================ cleanup */

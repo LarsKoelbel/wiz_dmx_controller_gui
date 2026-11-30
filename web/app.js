@@ -188,6 +188,7 @@ function render() {
   $('#btnBlackout').classList.toggle('blackout-on', S.blackout);
   $('#blackoutBanner').hidden = !S.blackout;
   $('#btnTurnOff').disabled = !selectedShowLights().some((l) => l.ip);
+  $('#btnCheck2').disabled = selectedShowLights().length === 0;
   $('#tabNew').textContent = S.discovered.length || '';
   $('#tabSel').textContent = selected.length || '';
   $('#menuBadge').textContent = $('#conBadge').textContent;
@@ -847,6 +848,7 @@ function renderInspector() {
   ins.append(live, kindOf(l) === 'socket' ? socketManualBox(l) : manualBox(l));
 
   const actions = el('div', 'actions');
+  actions.append(button('Check connection', '', () => checkConnection([l])));
   actions.append(button('Send turn-off', '', () => turnOff([l])));
   actions.append(button('Update IP', '', () => updateIps([l])));
   if (l.pos) actions.append(button('Take off grid', '', () => run(api('light/update', { mac, pos: null }))));
@@ -880,6 +882,7 @@ function renderMulti(ins) {
   if (lights.length) {
     actions.append(button(`Patch ${lights.length} light(s)…`, 'primary', openPatch));
     if (lights.some((l) => l.address != null)) actions.append(button('Unpatch', '', unpatch));
+    actions.append(button(`Check connection of ${lights.length} light(s)`, '', () => checkConnection(lights)));
     actions.append(button(`Send turn-off to ${lights.length} light(s)`, '', () => turnOff(lights)));
     const fx = flipPlan('x').length; const fy = flipPlan('y').length;
     if (fx || fy) {
@@ -1211,6 +1214,62 @@ function turnOff(lights) {
   }).catch((e) => toast(e.message, 'error'));
 }
 $('#btnTurnOff').addEventListener('click', () => turnOff(selectedShowLights()));
+
+// ---------------------------------------------------------------- connection check
+let checkMacs = []; let checkFailed = [];
+function signalText(rssi) {
+  if (rssi == null) return ['–', ''];
+  const q = rssi >= -60 ? ['good', 'good'] : rssi >= -72 ? ['ok', ''] : ['weak', 'warn'];
+  return [`${rssi} dBm (${q[0]})`, q[1]];
+}
+function checkConnection(lights) {
+  if (!lights.length) { toast('Select lights first', 'warning'); return; }
+  checkMacs = lights.map((l) => l.mac);
+  const dlg = $('#dlgCheck');
+  $('#checkSummary').textContent = `Pinging ${lights.length} light(s)…`;
+  $('#checkBody').replaceChildren();
+  $('#checkAgain').disabled = true; $('#checkSelectFailed').disabled = true;
+  if (!dlg.open) dlg.showModal();
+  api('light/check', { macs: checkMacs }).then((r) => {
+    checkFailed = r.failed.map((f) => f.mac);
+    const total = r.responded.length + r.failed.length;
+    $('#checkSummary').textContent = `${r.responded.length} of ${total} answered` +
+      (r.failed.length ? `, ${r.failed.length} did not` : '') + (r.no_ip.length ? `, ${r.no_ip.length} without IP` : '') + '.';
+    const t = el('table'); const tb = el('tbody');
+    t.innerHTML = '<thead><tr><th>Light</th><th>IP</th><th>Reply</th><th>Wi-Fi signal</th><th>State</th></tr></thead>';
+    const sect = (txt) => { const tr = el('tr', 'sect'); const td = el('td', '', txt); td.colSpan = 5; tr.append(td); tb.append(tr); };
+    if (r.failed.length) {
+      sect(`No answer (${r.failed.length})`);
+      r.failed.forEach((f) => {
+        const tr = el('tr', 'bad');
+        tr.append(el('td', '', f.name), el('td', 'mono', f.ip), el('td', '', 'no answer'), el('td', '', '–'), el('td', '', '–'));
+        tb.append(tr);
+      });
+    }
+    if (r.no_ip.length) {
+      sect(`No IP (${r.no_ip.length})`);
+      r.no_ip.forEach((n) => { const tr = el('tr', 'bad'); tr.append(el('td', '', n), el('td', '', '–'), el('td', '', 'not sent'), el('td', '', '–'), el('td', '', '–')); tb.append(tr); });
+    }
+    if (r.responded.length) {
+      sect(`Answered (${r.responded.length})`);
+      r.responded.forEach((o) => {
+        const tr = el('tr');
+        const [sig, sc] = signalText(o.rssi);
+        const rt = el('td', 'mono' + (o.rtt_ms > 300 ? ' warn' : ' good'), `${o.rtt_ms} ms`);
+        tr.append(el('td', '', o.name), el('td', 'mono', o.ip), rt, el('td', sc, sig),
+          el('td', '', o.on == null ? '–' : (o.on ? 'on' : 'off')));
+        tb.append(tr);
+      });
+    }
+    t.append(tb); $('#checkBody').replaceChildren(t);
+    $('#checkSelectFailed').disabled = !checkFailed.length;
+    refresh();
+  }).catch((e) => { $('#checkSummary').textContent = 'Error: ' + e.message; })
+    .finally(() => { $('#checkAgain').disabled = false; });
+}
+$('#btnCheck2').addEventListener('click', () => checkConnection(selectedShowLights()));
+$('#checkAgain').addEventListener('click', () => checkConnection(checkMacs.map(showLight).filter(Boolean)));
+$('#checkSelectFailed').addEventListener('click', () => { setSelection(checkFailed); $('#dlgCheck').close(); });
 $('#btnTest').addEventListener('click', () => {
   if (!S.test.enabled && !confirm('Start the test pattern? It overrides DMX: every light is switched on and off in turn, all others are off.')) return;
   run(api('test', { enabled: !S.test.enabled }));

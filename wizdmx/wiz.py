@@ -99,6 +99,7 @@ class Transport:
         self.last_reply = {}     # ip -> monotonic time of the last answer
         self.pending_since = {}  # ip -> time of the first send not answered yet
         self.debug_until = {}    # ip -> log replies from this ip until this time
+        self.capture = {}        # ip -> callback(data, time) for replies someone waits for
         self.on_rtt = None       # callback(seconds): reply time of every answered command
         # statistics for /api/diag (deques are appended from several threads; single
         # append/popleft calls are thread-safe)
@@ -193,6 +194,9 @@ class Transport:
                     self.on_rtt(now - sent)
             if self.debug_until.get(ip, 0) > now:
                 log.info("<- %s %s", ip, data.decode(errors="replace"))
+            cb = self.capture.get(ip)
+            if cb:
+                cb(data, now)
 
 
 def _parse_config_reply(data: bytes):
