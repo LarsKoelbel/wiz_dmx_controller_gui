@@ -16,6 +16,8 @@ DEFAULT_SETTINGS = {
         "range_start": "10.201.0.1",
         "range_end": "10.201.255.254",
         "timeout": 2.5,
+        "scan_rate": 1000,          # range scan: addresses per second
+        "stress_pause": 15,         # range scan: first pause (s) when the network is under high load
     },
     "output": {
         "ct_min": 2200,             # Kelvin at CT channel = 0

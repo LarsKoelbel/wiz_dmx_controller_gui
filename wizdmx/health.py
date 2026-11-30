@@ -27,6 +27,7 @@ class Health:
         self._artnet_active = False
         self._artnet_unis = set()
         self._stop = False
+        self.netmon = None
 
     def start(self):
         threading.Thread(target=self._loop, name="health", daemon=True).start()
@@ -88,6 +89,8 @@ class Health:
                     log.debug("ping %s (%s)", name, ip)
                     time.sleep(PING_SPACING)
         self._check_artnet()
+        if self.netmon:
+            self.netmon.evaluate()          # also clears the warning when replies stop coming
 
     @staticmethod
     def _report(name, ip, old, new):

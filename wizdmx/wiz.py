@@ -98,6 +98,7 @@ class Transport:
         self.last_reply = {}     # ip -> monotonic time of the last answer
         self.pending_since = {}  # ip -> time of the first send not answered yet
         self.debug_until = {}    # ip -> log replies from this ip until this time
+        self.on_rtt = None       # callback(seconds): reply time of every answered command
         self._stop = False
         threading.Thread(target=self._recv_loop, name="wiz-recv", daemon=True).start()
 
@@ -132,7 +133,9 @@ class Transport:
             ip = addr[0]
             now = time.monotonic()
             self.last_reply[ip] = now
-            self.pending_since.pop(ip, None)
+            sent = self.pending_since.pop(ip, None)
+            if sent is not None and self.on_rtt:
+                self.on_rtt(now - sent)
             if self.debug_until.get(ip, 0) > now:
                 log.info("<- %s %s", ip, data.decode(errors="replace"))
 
@@ -180,10 +183,14 @@ def query(ip: str, timeout: float = 1.5):
 
 
 def discover(broadcast: str, start: str, end: str, timeout: float,
-             scan: bool = False, progress=None):
+             scan: bool = False, progress=None, rate: float = 1000.0, gate=None):
     """Find bulbs. Broadcast mode sends to the broadcast address; scan mode
     sends a unicast query to every address in [start, end].
     Only replies from addresses within [start, end] are returned.
+
+    The scan is paced at `rate` addresses per second so it never floods the network.
+    `gate()` is called between batches; it may block (e.g. while the network is under
+    high load) and returns how many seconds it waited.
     Returns dict mac -> {mac, ip, module, fw}."""
     found = {}
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -214,15 +221,20 @@ def discover(broadcast: str, start: str, end: str, timeout: float,
             a = int(ipaddress.IPv4Address(start))
             b = int(ipaddress.IPv4Address(end))
             total = max(1, b - a + 1)
+            rate = max(1.0, float(rate))
+            batch = max(1, min(64, int(rate / 20)))     # ~20 batches per second
+            t0 = time.monotonic()
             for i, v in enumerate(range(a, b + 1)):
+                if i % batch == 0:
+                    if gate:
+                        t0 += gate() or 0.0             # a pause shifts the schedule, no catch-up burst
+                    drain(max(0.0, t0 + i / rate - time.monotonic()))   # wait for the schedule
+                    if progress:
+                        progress(i / total, len(found))
                 try:
                     s.sendto(_CONFIG_MSG, (str(ipaddress.IPv4Address(v)), WIZ_PORT))
                 except OSError:
                     pass
-                if i % 128 == 127:
-                    drain(0.01)
-                    if progress:
-                        progress(i / total, len(found))
             drain(timeout)
         else:
             for i in range(3):

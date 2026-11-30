@@ -53,6 +53,8 @@ button.toggle.on { background: var(--arrange); border-color: #e879f9; color: #ff
 .badge:empty { display: none; }
 .badge.warn { background: var(--warn); color: #111; }
 
+#netBanner { background: #7a4a00; color: #ffe3b0; padding: 5px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid #a86a10; }
+#netBanner b { color: #fff; }
 #arrangeBanner { display: none; background: var(--arrange); color: #fff; padding: 4px 14px; font-size: 12px; font-weight: 600; }
 body.arrange #arrangeBanner { display: block; }
 

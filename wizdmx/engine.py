@@ -85,6 +85,7 @@ class Engine:
                 if arrange["enabled"]:
                     targets += [(mac, d["ip"], None, wiz.kind_from_module(d.get("module")))
                                 for mac, d in st.discovered.items() if mac not in st.lights]
+                no_ip = {mac for mac, ip, _, _ in targets if not ip}
                 for mac, ip, light, kind in targets:
                     source, ch, pilot = self._desired(now, light, kind, arrange, ct_min, ct_max, mac)
                     output[mac] = {"source": source, "channels": ch, "pilot": pilot}
@@ -94,7 +95,8 @@ class Engine:
             # reset, end of arrange mode, removed from show) are switched off once.
             active = {mac for mac, _, _ in todo}
             for mac, (p_pilot, p_ip, _) in list(self._sent.items()):
-                if mac not in active and p_pilot != wiz.OFF:
+                # a light whose IP was removed must not get anything at its old address
+                if mac not in active and mac not in no_ip and p_pilot != wiz.OFF:
                     self.transport.send_pilot(p_ip, wiz.OFF)
                     self._sent[mac] = (wiz.OFF, p_ip, now)
             for mac, ip, pilot in todo:

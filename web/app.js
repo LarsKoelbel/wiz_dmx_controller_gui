@@ -197,6 +197,7 @@ function render() {
   $('#btnFlipY').disabled = !flipPlan('y').length;
 
   renderArtnet();
+  renderNetwork();
   renderDiscovery();
   renderLists();
   renderGroupList();
@@ -224,14 +225,29 @@ function renderArtnet() {
     `Packets: ${a.packets}\nSources: ${a.sources.join(', ') || '-'}`;
 }
 
+// persistent warning while the network is under high load (or a scan waits because of it)
+function renderNetwork() {
+  const n = S.network; const b = $('#netBanner');
+  const show = n && (n.stressed || n.scan_paused_s > 0);
+  b.hidden = !show;
+  if (!show) return;
+  let txt = `⚠ High network load: lights answer in ${n.rtt_ms ?? '?'} ms (normal ${n.baseline_ms ?? '?'} ms).`;
+  if (n.scan_paused_s > 0) txt += ` Range scan paused, it tries again in ${n.scan_paused_s} s.`;
+  else txt += ' Avoid range scans until it is back to normal.';
+  b.textContent = txt;
+}
+
 function renderDiscovery() {
   const d = S.discovery; const st = $('#discoveryStatus');
   $('#btnDiscover').disabled = d.running;
   $('#btnScan').disabled = d.running;
   if (d.running) {
-    st.textContent = d.mode === 'scan'
-      ? `Scanning range… ${Math.round(d.progress * 100)} % (${d.found} found)`
-      : `Searching… ${d.found} found`;
+    st.textContent = {
+      scan: `Scanning range… ${Math.round(d.progress * 100)} % (${d.found} found)`,
+      update: `Update IP: searching by MAC… ${d.found} found`,
+      'update-scan': `Update IP: scanning range… ${Math.round(d.progress * 100)} % (${d.found} found)`,
+    }[d.mode] || `Searching… ${d.found} found`;
+    if (d.paused) st.textContent += ' · paused: high network load';
   } else if (d.error) {
     st.textContent = 'Error: ' + d.error;
   } else if (d.finished) {
@@ -647,7 +663,7 @@ function tile(l, conflict) {
     run(api('light/update', { mac: l.mac, manual: { enabled: !l.manual.enabled } }));
   });
   bottom.append(el('span', 'src'), mb);
-  t.append(el('div', 'glow'), el('div', 'swatch'), top, addr, el('div', 'ip', l.ip), bottom);
+  t.append(el('div', 'glow'), el('div', 'swatch'), top, addr, el('div', 'ip', l.ip || 'no IP'), bottom);
   makeDraggable(t, l.mac, 'show');
   t.addEventListener('click', (e) => {
     if (Date.now() < suppressClickUntil) return;
@@ -760,7 +776,8 @@ function renderInspector() {
   }
 
   ins.append(el('h2', '', 'Light'));
-  if (l.status === 'offline') ins.append(el('div', 'offline-note', '● Not reachable: check power and Wi-Fi'));
+  if (!l.ip) ins.append(el('div', 'offline-note', '● No IP: light not found. Check power, then use "Update IP" or enter the IP.'));
+  else if (l.status === 'offline') ins.append(el('div', 'offline-note', '● Not reachable: check power and Wi-Fi'));
   ins.append(field('Name', textInput(l.name, (v) => run(api('light/update', { mac, name: v })),
     displayName(l))));
   const kv = el('div', 'kv');
@@ -807,6 +824,7 @@ function renderInspector() {
   ins.append(live, kindOf(l) === 'socket' ? socketManualBox(l) : manualBox(l));
 
   const actions = el('div', 'actions');
+  actions.append(button('Update IP', '', () => updateIps([l])));
   if (l.pos) actions.append(button('Take off grid', '', () => run(api('light/update', { mac, pos: null }))));
   else actions.append(button('Place on grid', 'primary', () => placeOnGrid([mac])));
   actions.append(button('Remove from show', 'danger', () => {
@@ -861,6 +879,7 @@ function renderMulti(ins) {
       }
     }
     const anyManual = lights.some((l) => l.manual.enabled);
+    actions.append(button(`Update IP of ${lights.length} light(s)`, '', () => updateIps(lights)));
     actions.append(button(anyManual ? 'Manual override off for all' : 'Manual override on for all', '', () => {
       Promise.all(lights.map((l) => api('light/update', { mac: l.mac, manual: { enabled: !anyManual } })))
         .then(refresh, (e) => toast(e.message, 'error'));
@@ -1296,6 +1315,14 @@ $('#dlgSettings').addEventListener('close', () => {
   });
   run(api('settings', out), 'Settings applied');
 });
+
+// ================================================================== update IP
+function updateIps(lights) {
+  if (S.discovery.running) { toast('A search is already running - try again in a moment', 'warning'); return; }
+  if (!confirm(`Remove the IP of ${lights.length} light(s) and find them again by MAC address?\n` +
+    'If the broadcast does not reach all of them, the IP range is scanned (a few seconds).')) return;
+  run(api('light/update_ip', { macs: lights.map((l) => l.mac) }));
+}
 
 // ================================================================== place on grid
 // Put lights in the next free cells of the row in the middle of the view.

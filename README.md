@@ -118,5 +118,20 @@ pop-up appears in the corner.
 **Console** (or the ` key) shows the message history. It also has a field that sends a
 raw JSON command to the selected light and shows the answer.
 
+**Update IP** (light panel or selection panel) removes the IP of the selected lights and
+finds them again by MAC: first by broadcast, then by scanning the IP range if some are
+still missing. Lights that cannot be found keep no IP, are shown in red, and a warning
+names them.
+
+**Range scans are paced** (default 1000 addresses/s, so about 65 s for 10.201.0.0/16) so
+they do not flood the Wi-Fi. While a scan runs, the app pings up to 3 known lights
+twice a second and watches how fast they answer (replies to the scan itself are not
+used, because a bulb that is contacted for the first time in a while answers slowly
+even on a quiet network). Nothing is judged until the app has learned the normal reply
+time. If replies become much slower than normal (median of the last 5 s above
+5× normal and normal + 100 ms), the scan pauses (default 15 s, doubled on each repeat,
+max. 2 min) and then tries again. A warning bar stays at the top of the page while
+the high load lasts. Speed and pause are under Settings → Discovery.
+
 Lights are identified by MAC address. When **Find lights** sees a known MAC at a new IP,
 the light's IP is updated automatically.

@@ -79,6 +79,9 @@ class AppState:
         self.artnet = None
         self.health = None
         self.messages = None
+        self.netmon = None
+        self._last_canary = 0.0
+        self._scan_backoff = None
 
     # ------------------------------------------------------------ helpers
     def _changed(self):
@@ -126,6 +129,7 @@ class AppState:
             ("GET", "state"): self.get_state,
             ("POST", "discover"): self.start_discovery,
             ("POST", "health/check"): self.health_check,
+            ("POST", "light/update_ip"): self.update_ips,
             ("POST", "light/probe"): self.probe_light,
             ("POST", "light/add"): self.add_light,
             ("POST", "light/update"): self.update_light,
@@ -163,7 +167,7 @@ class AppState:
             lights = []
             for l in self.lights.values():
                 d = copy.deepcopy(l)
-                d["status"] = self._status(l["mac"])
+                d["status"] = self._status(l["mac"]) if l["ip"] else "offline"
                 lights.append(d)
             discovered = []
             for mac, d in self.discovered.items():
@@ -188,6 +192,7 @@ class AppState:
                     (body or {}).get("output", "1")) != "0" else {},
                 "kinds": wiz.KINDS,
                 "messages": self.messages.since(since) if self.messages else [],
+                "network": self.netmon.snapshot() if self.netmon else None,
             }
 
     # ------------------------------------------------------------ discovery
@@ -199,7 +204,7 @@ class AppState:
             if self.discovery["running"]:
                 raise ApiError("Discovery already running")
             cfg = dict(self.settings["discovery"])
-            self.discovery.update(running=True, mode=mode, progress=0.0, found=0, error=None)
+            self.discovery.update(running=True, mode=mode, progress=0.0, found=0, error=None, paused=False)
         log.info("Discovery started (%s)", mode)
         threading.Thread(target=self._run_discovery, args=(mode, cfg), daemon=True).start()
         return {"ok": True}
@@ -212,7 +217,8 @@ class AppState:
         found = {}
         try:
             found = wiz.discover(cfg["broadcast"], cfg["range_start"], cfg["range_end"],
-                                 float(cfg["timeout"]), scan=(mode == "scan"), progress=progress)
+                                 float(cfg["timeout"]), scan=(mode == "scan"), progress=progress,
+                                 **self._scan_opts(cfg))
         except Exception as e:  # noqa: BLE001 - report anything to the UI
             log.exception("Discovery failed")
             error = str(e)
@@ -230,6 +236,68 @@ class AppState:
                 log.warning("Discovery: %d light(s) of the show did not answer: %s",
                             len(missing), ", ".join(missing), extra=NOTIFY)
 
+    # ------------------------------------------------------------ paced range scan
+    def _scan_opts(self, cfg):
+        self._scan_backoff = float(cfg.get("stress_pause", 15))
+        return {"rate": float(cfg.get("scan_rate", 1000)), "gate": self._scan_gate}
+
+    def _canary(self):
+        """Twice a second ping up to 3 lights the PC already talks to (show lights first,
+        then lights found by the broadcast). Their reply times show the network load
+        during a scan, even when no light is being controlled. Replies to the scan itself
+        are not used: they are often the first contact with a bulb in a while, and a
+        sleeping Wi-Fi bulb answers that slowly even on a quiet network."""
+        now = time.monotonic()
+        if not self.transport or now - self._last_canary < 0.5:
+            return
+        self._last_canary = now
+        with self.lock:
+            cands = [(l["mac"], l["ip"]) for l in self.lights.values()]
+            cands += [(m, d["ip"]) for m, d in self.discovered.items() if m not in self.lights]
+            ips = [ip for mac, ip in cands if ip and self._status(mac) != "offline"][:3]
+        for ip in ips:
+            self.transport.ping(ip)
+
+    def _scan_gate(self):
+        """Called by the range scan between batches. While the network is under high load
+        the scan waits; each further pause is twice as long (max. 2 minutes)."""
+        self._canary()
+        mon = self.netmon
+        if not mon:
+            return 0.0
+        start = time.monotonic()
+        paused = False
+        base = float(self.settings["discovery"].get("stress_pause", 15))
+        while mon.evaluate():
+            paused = True
+            pause = self._scan_backoff or base
+            mon.scan_paused_until = time.monotonic() + pause
+            with self.lock:
+                self.discovery["paused"] = True
+            log.warning("Range scan paused for %d s: the network is under high load "
+                        "(replies %s ms, normal %s ms)", pause, mon.snapshot()["rtt_ms"],
+                        mon.snapshot()["baseline_ms"], extra=NOTIFY)
+            while time.monotonic() < mon.scan_paused_until:
+                self._canary()
+                time.sleep(0.25)
+            self._scan_backoff = min(2 * pause, 120.0)
+            # replies already back to normal? let the warning clear instead of pausing again
+            settle_until = time.monotonic() + 10
+            while (mon.stressed and mon.recent is not None and mon.recent < 0.6 * mon.threshold()
+                   and time.monotonic() < settle_until):
+                self._canary()
+                time.sleep(0.25)
+                mon.evaluate()
+        waited = time.monotonic() - start if paused else 0.0
+        if waited:
+            mon.scan_paused_until = 0.0
+            with self.lock:
+                self.discovery["paused"] = False
+            log.info("Network load is normal again - range scan continues", extra=NOTIFY)
+        else:
+            self._scan_backoff = base
+        return waited
+
     def _register(self, info):
         """Remember a found bulb; update the IP of a known light (MAC is the identity)."""
         mac = info["mac"]
@@ -238,12 +306,72 @@ class AppState:
         light = self.lights.get(mac)
         if light:
             if light["ip"] != info["ip"]:
-                log.warning("Light '%s' changed IP %s -> %s (updated)", light["name"] or mac,
-                            light["ip"], info["ip"], extra=NOTIFY)
+                if light["ip"]:
+                    log.warning("Light '%s' changed IP %s -> %s (updated)", light["name"] or mac,
+                                light["ip"], info["ip"], extra=NOTIFY)
+                else:
+                    log.info("Light '%s' found at %s", light["name"] or mac, info["ip"])
                 light["ip"] = info["ip"]
                 self._changed()
             if info.get("module") and light.get("module") != info["module"]:
                 light["module"] = info["module"]
+
+    def update_ips(self, body):
+        """Forget the IPs of the given lights and find them again by MAC:
+        broadcast first, then a scan of the configured range for the ones still missing."""
+        with self.lock:
+            if self.discovery["running"]:
+                raise ApiError("A search is already running - try again in a moment")
+            lights = [self._light(m) for m in body.get("macs") or []]
+            if not lights:
+                raise ApiError("Select lights in the show first")
+            macs = [l["mac"] for l in lights]
+            for l in lights:
+                l["ip"] = ""
+                self.discovered.pop(l["mac"], None)     # forget the stale address there too
+            self._changed()
+            cfg = dict(self.settings["discovery"])
+            self.discovery.update(running=True, mode="update", progress=0.0, found=0, error=None, paused=False)
+        log.info("Updating the IP of %d light(s): searching by MAC", len(macs))
+        threading.Thread(target=self._run_update_ips, args=(macs, cfg), daemon=True).start()
+        return {"ok": True}
+
+    def _run_update_ips(self, macs, cfg):
+        def progress(p, n):
+            with self.lock:
+                self.discovery.update(progress=p, found=n)
+
+        found_all = {}
+        error = None
+        try:
+            found_all.update(wiz.discover(cfg["broadcast"], cfg["range_start"], cfg["range_end"],
+                                          float(cfg["timeout"]), progress=progress))
+            if any(m not in found_all for m in macs):
+                with self.lock:
+                    self.discovery.update(mode="update-scan", progress=0.0)
+                log.info("Not all lights answered the broadcast - scanning %s - %s",
+                         cfg["range_start"], cfg["range_end"])
+                found_all.update(wiz.discover(cfg["broadcast"], cfg["range_start"], cfg["range_end"],
+                                              float(cfg["timeout"]), scan=True, progress=progress,
+                                              **self._scan_opts(cfg)))
+        except Exception as e:  # noqa: BLE001
+            log.exception("IP update failed")
+            error = str(e)
+        with self.lock:
+            for info in found_all.values():
+                self._register(info)
+            ok = [m for m in macs if m in found_all]
+            missing = [self._label(self.lights[m]) + f" ({m})" for m in macs
+                       if m not in found_all and m in self.lights]
+            self.discovery.update(running=False, mode="update", progress=1.0, found=len(ok),
+                                  error=error, finished=time.time())
+        if self.health:
+            self.health.check_now()
+        if missing:
+            log.warning("Update IP: %d of %d light(s) could not be found and have no IP now: %s",
+                        len(missing), len(macs), ", ".join(missing), extra=NOTIFY)
+        elif error is None:
+            log.info("Update IP: all %d light(s) found", len(ok), extra=NOTIFY)
 
     def probe_light(self, body):
         """Add a light by IP address (for when broadcast does not reach it)."""
@@ -548,6 +676,10 @@ class AppState:
                     s["discovery"][k] = _ip(d[k], k.replace("_", " "))
             if "timeout" in d:
                 s["discovery"]["timeout"] = _float(d["timeout"], "Discovery timeout", 0.5, 30)
+            if "scan_rate" in d:
+                s["discovery"]["scan_rate"] = _int(d["scan_rate"], "Scan rate", 20, 20000)
+            if "stress_pause" in d:
+                s["discovery"]["stress_pause"] = _int(d["stress_pause"], "Pause on high load", 2, 600)
             if int(ipaddress.IPv4Address(s["discovery"]["range_start"])) > \
                     int(ipaddress.IPv4Address(s["discovery"]["range_end"])):
                 raise ApiError("Range start must be before range end")

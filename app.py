@@ -11,6 +11,7 @@ from wizdmx.artnet import ArtNetReceiver
 from wizdmx.engine import Engine
 from wizdmx.health import Health
 from wizdmx.messages import MessageLog
+from wizdmx.netmon import NetMonitor
 from wizdmx.state import AppState, ApiError
 from wizdmx.web import make_server
 
@@ -45,6 +46,9 @@ def main():
     health = Health(state, transport, artnet)
     state.transport, state.artnet, state.engine = transport, artnet, engine
     state.health, state.messages = health, messages
+    netmon = NetMonitor()
+    transport.on_rtt = netmon.add
+    state.netmon = health.netmon = netmon
     state.on_settings_changed = lambda s: artnet.configure(s["artnet"])
 
     to_load = args.show or state.last_show()
